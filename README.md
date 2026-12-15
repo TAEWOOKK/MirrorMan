@@ -12,14 +12,8 @@ MirrorMan은 Android 화면을 Mac의 작은 창에 띄우고 키보드와 마�
 
 ## 설치와 사용
 
-1. DMG를 열고 MirrorMan을 Applications로 드래그합니다. 이 DMG는 Apple Silicon의 macOS 27 이상과 Homebrew 런타임이 필요하며, 임시 서명으로 제공됩니다. Sideflip에서 업데이트하는 경우 기존 앱을 종료한 뒤 MirrorMan을 설치하면 저장한 설정을 이어서 사용할 수 있습니다.
-2. Homebrew에서 미러링 엔진이 사용하는 라이브러리와 ADB를 설치합니다.
-
-   ```sh
-   brew install scrcpy
-   brew install --cask android-platform-tools
-   ```
-
+1. DMG를 열고 MirrorMan을 Applications로 드래그합니다. 미러링 라이브러리는 앱에 포함되어 있습니다. Apple Silicon용 설치 파일이며 앱은 임시 서명으로 제공됩니다.
+2. MirrorMan을 실행합니다. 처음 연결 도구가 필요할 때 Google에서 자동으로 내려받으므로 Mac이 인터넷에 연결되어 있어야 합니다.
 3. USB 디버깅을 허용하거나 MirrorMan의 **연결 → 처음 Wi-Fi로 연결**에서 순서대로 페어링하고 연결하세요. 폰의 페어링 주소와 일반 연결 주소는 서로 다른 포트를 사용합니다. 기기를 선택하고 **미러링 시작**을 누릅니다. 마지막으로 사용한 기기를 다시 찾으면 선택해 둡니다. 연결이 막히면 **고급 연결 설정 → 연결 복구**로 ADB를 다시 시작하고 검색할 수 있습니다.
 
 처음 실행하면 USB, Wi-Fi, iPhone 연결을 설명하는 도움말이 열립니다. 상단의 **?** 버튼으로 언제든 다시 열 수 있습니다. Galaxy 설정 화면에서 눌러야 할 곳을 빨간 박스로 표시했습니다.
@@ -61,3 +55,7 @@ Finder에서 Android 미러링 창에 파일을 하나 놓으면 폰의 **다운
 | Esc | Android 뒤로 가기. 채팅방에서 키보드가 열려 있으면 첫 입력으로 키보드가 닫힐 수 있음 |
 
 각 옵션은 다음 미러링을 시작할 때 적용됩니다.
+
+## 오픈 소스 라이선스
+
+MirrorMan은 LGPL v2.1 이상으로 배포되는 [FFmpeg](https://ffmpeg.org/)와 libusb를 사용합니다. SDL과 scrcpy 관련 라이선스는 앱에 포함되어 있으며, 빌드에 사용한 라이브러리 소스와 설정은 [릴리스의 소스 압축 파일](https://github.com/TAEWOOKK/MirrorMan/releases/latest)에서 받을 수 있습니다. Android 연결 도구는 [Google Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)에서 가져옵니다.

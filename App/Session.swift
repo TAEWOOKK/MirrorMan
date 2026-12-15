@@ -82,7 +82,8 @@ enum AppProfile: String, CaseIterable {
 enum Bridge {
     static var adb: URL? {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        return [home.appendingPathComponent(".local/share/flip-mirror/adb").path,
+        return [PlatformTools.adb.path, home.appendingPathComponent(".local/share/flip-mirror/adb").path,
+                home.appendingPathComponent("Library/Android/sdk/platform-tools/adb").path,
                 "/opt/homebrew/bin/adb", "/usr/local/bin/adb"]
             .first(where: FileManager.default.isExecutableFile(atPath:))
             .map { URL(fileURLWithPath: $0) }
@@ -300,9 +301,20 @@ final class MirrorSession: ObservableObject {
     private var unlockTask: Task<Void, Never>?
 
     func refresh(report: Bool = true, preferred: String? = nil) async {
-        guard let adb = Bridge.adb else {
-            status = "ADB를 찾지 못했어요. Android Platform Tools를 설치하세요."
-            return
+        let adb: URL
+        if let installed = Bridge.adb {
+            adb = installed
+        } else {
+            guard !busy else { return }
+            busy = true
+            status = "처음 연결에 필요한 Android 연결 도구를 내려받는 중…"
+            defer { busy = false }
+            do {
+                adb = try await PlatformTools.install()
+            } catch {
+                status = "Android 연결 도구를 준비하지 못했어요. 인터넷 연결을 확인한 뒤 ‘기기 새로고침’을 눌러주세요."
+                return
+            }
         }
         let transports = Bridge.devices(await Bridge.run(adb, ["devices", "-l"]))
         let lastDevice = UserDefaults.standard.string(forKey: "lastMirrorDevice")

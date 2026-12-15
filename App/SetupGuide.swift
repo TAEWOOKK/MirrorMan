@@ -59,16 +59,8 @@ struct SetupGuide: View {
 
     private var androidSteps: some View {
         Group {
-            if Bridge.adb == nil {
-                step("Mac에 연결 도구 설치",
-                     "Homebrew를 설치한 뒤 터미널에서 아래 명령을 한 줄씩 실행하세요.")
-                Text("brew install scrcpy\nbrew install --cask android-platform-tools")
-                    .font(.system(.callout, design: .monospaced))
-                    .textSelection(.enabled)
-                Link("Homebrew 설치 안내", destination: URL(string: "https://brew.sh/")!)
-            } else {
-                step("Mac에서 ADB 확인", "안드로이드 연결 도구를 찾았어요.")
-            }
+            step("Mac의 연결 도구 준비",
+                 "처음 실행할 때 MirrorMan이 필요한 Android 연결 도구를 자동으로 설치해요. 도구를 내려받을 때 Mac의 인터넷 연결이 필요해요.")
             step("1. 폰에서 개발자 옵션 열기",
                  "Galaxy에서 설정 → 휴대전화 정보 → 소프트웨어 정보 → 빌드번호를 7번 누르세요. 폰에서 인증한 뒤 설정 목록 아래쪽의 개발자 옵션을 여세요.")
             if connection == .usb {
