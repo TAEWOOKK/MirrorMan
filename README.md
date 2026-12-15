@@ -4,9 +4,9 @@
 
 Sideflip은 Android를 Mac에서 미러링하고 Apple의 iPhone 미러링을 바로 열 수 있는 앱입니다. USB나 Wi-Fi로 연결하고, 창을 왼쪽 아래에 두거나 불투명도를 실시간으로 낮춰 다른 작업과 함께 쓸 수 있습니다. 작은 창에서는 전송 품질을 낮춰 Wi-Fi 부담을 줄일 수 있습니다.
 
-![Sideflip의 미러링 창 설정과 예시 할 일 목록이 열린 가상 Android 화면](docs/images/sideflip-demo.png)
+![Sideflip의 미러링 창 설정과 실제 Android 16 홈 화면](docs/images/sideflip-demo.png)
 
-위 이미지는 실제 Sideflip 설정 UI 옆에 가상 폰 화면을 배치한 데모입니다.
+왼쪽은 공개된 Android 16 에뮬레이터 홈 화면 캡처(Paowee, Apache 2.0)이며, 오른쪽은 Sideflip 설정 UI입니다. [캡처 출처](https://commons.wikimedia.org/wiki/File:Android_16_home_screen_screenshot.png)
 
 ## 설치와 사용
 
