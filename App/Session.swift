@@ -1,0 +1,281 @@
+import AppKit
+import SwiftUI
+
+struct AndroidDevice: Identifiable, Sendable {
+    let id: String
+    let name: String
+    var wireless: Bool { id.contains(":") || id.hasSuffix("._adb-tls-connect._tcp") }
+}
+
+enum AppProfile: String, CaseIterable {
+    case kakaoTalk = "com.kakao.talk"
+    var title: String { "카카오톡" }
+
+    func isForeground(in activities: String) -> Bool {
+        activities.split(separator: "\n").contains {
+            ($0.contains("mResumedActivity:") || $0.contains("topResumedActivity="))
+                && $0.contains(" \(rawValue)/")
+        }
+    }
+
+    var launchArguments: [String] {
+        ["shell", "monkey", "-p", rawValue, "-c", "android.intent.category.LAUNCHER", "1"]
+    }
+}
+
+enum Bridge {
+    static var adb: URL? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [home.appendingPathComponent(".local/share/flip-mirror/adb").path,
+                "/opt/homebrew/bin/adb", "/usr/local/bin/adb"]
+            .first(where: FileManager.default.isExecutableFile(atPath:))
+            .map { URL(fileURLWithPath: $0) }
+    }
+
+    static func run(_ url: URL, _ args: [String], input: String? = nil) async -> String {
+        await Task.detached {
+            let process = Process()
+            let output = Pipe()
+            let stdin = Pipe()
+            process.executableURL = url
+            process.arguments = args
+            process.standardOutput = output
+            process.standardError = output
+            process.standardInput = stdin
+            do {
+                try process.run()
+                if let input {
+                    try stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+                }
+                try stdin.fileHandleForWriting.close()
+                DispatchQueue.global().asyncAfter(deadline: .now() + 10) {
+                    if process.isRunning { process.terminate() }
+                }
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            } catch {
+                return error.localizedDescription
+            }
+        }.value
+    }
+
+    static func devices(_ output: String) -> [AndroidDevice] {
+        output.split(separator: "\n").compactMap { line in
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count > 1, fields[1] == "device" else { return nil }
+            let model = fields.first { $0.hasPrefix("model:") }.map { String($0.dropFirst(6)) }
+            return AndroidDevice(id: String(fields[0]), name: model ?? "Android")
+        }
+        .sorted { !$0.wireless && $1.wireless }
+    }
+}
+
+@MainActor
+final class MirrorSession: ObservableObject {
+    @Published var devices: [AndroidDevice] = []
+    @Published var selected = ""
+    @Published var status = "연결할 휴대전화를 선택하세요."
+    @Published var busy = false
+    @Published var running = false
+    @Published var ready = false
+    @Published var foregroundProtection = false
+
+    private var process: Process?
+    private var device = ""
+    private var isFocused = false
+    private var blurTask: Task<Void, Never>?
+    private var pendingOutput = Data()
+    private var lastOutput = ""
+
+    func refresh(report: Bool = true) async {
+        guard let adb = Bridge.adb else {
+            status = "ADB를 찾지 못했어요. Android Platform Tools를 설치하세요."
+            return
+        }
+        devices = Bridge.devices(await Bridge.run(adb, ["devices", "-l"]))
+        // Never silently switch to a different Android device.
+        if selected.isEmpty && devices.count == 1 { selected = devices[0].id }
+        if report {
+            status = devices.isEmpty
+                ? "연결된 기기가 없어요. USB 디버깅을 허용하거나 Wi-Fi로 페어링하세요."
+                : "연결할 휴대전화를 선택하세요."
+        }
+    }
+
+    static func validEndpoint(_ text: String) -> Bool {
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, let port = Int(parts[1]), (1...65535).contains(port) else { return false }
+        let octets = parts[0].split(separator: ".", omittingEmptySubsequences: false)
+        return octets.count == 4 && octets.allSatisfy { UInt8($0) != nil }
+    }
+
+    func wireless(_ address: String, code: String? = nil) async {
+        guard let adb = Bridge.adb, !busy, !running else { return }
+        guard Self.validEndpoint(address) else {
+            status = "폰에 표시된 IPv4 주소와 포트를 입력하세요."
+            return
+        }
+        if let code, code.range(of: "^[0-9]{6}$", options: .regularExpression) == nil {
+            status = "폰에 표시된 페어링 코드 6자리를 입력하세요."
+            return
+        }
+        busy = true
+        defer { busy = false }
+        if let code {
+            let result = await Bridge.run(adb, ["pair", address], input: code + "\n")
+            status = result.contains("Successfully paired")
+                ? "페어링 완료. 무선 디버깅 첫 화면의 주소로 연결하세요."
+                : "페어링에 실패했어요. 코드 화면을 열어둔 상태에서 다시 시도하세요."
+        } else {
+            let result = await Bridge.run(adb, ["connect", address])
+            await refresh(report: false)
+            if devices.contains(where: { $0.id == address }) {
+                selected = address
+                status = "Wi-Fi 연결 완료. 미러링을 시작할 수 있어요."
+            } else {
+                status = "Wi-Fi 연결 실패. 폰의 주소와 네트워크를 확인하세요."
+                if result.contains("failed to authenticate") {
+                    status = "이 맥과 폰을 먼저 페어링하세요."
+                }
+            }
+        }
+    }
+
+    func start(width: Int, placement: String, opacity: Double, screenOff: Bool,
+               top: Bool, mouseBack: Bool, command: Bool, hangul: Bool, escape: Bool,
+               bluetooth: String) async {
+        guard !running, !busy, let adb = Bridge.adb, !selected.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        let target = selected
+        let bt = bluetooth.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if !bt.isEmpty {
+            let info = await Bridge.run(URL(fileURLWithPath: "/usr/sbin/system_profiler"), ["SPBluetoothDataType"])
+            guard bt.range(of: "^([0-9A-F]{2}:){5}[0-9A-F]{2}$", options: .regularExpression) != nil,
+                  info.components(separatedBy: "Connected:").dropFirst().first?
+                    .components(separatedBy: "Not ").first?.contains(bt) == true else {
+                status = "등록한 블루투스 기기가 연결되어 있는지 확인하세요."
+                return
+            }
+        }
+        guard devices.contains(where: { $0.id == target }),
+              await Bridge.run(adb, ["-s", target, "get-state"]) == "device" else {
+            status = "선택한 휴대전화가 연결되어 있지 않아요."
+            return
+        }
+        guard let engine = Bundle.main.url(forResource: "scrcpy", withExtension: nil, subdirectory: "Engine") else {
+            status = "미러링 엔진을 찾을 수 없어요."
+            return
+        }
+        var args = ["--serial=\(target)", "--window-title=Sideflip · Android",
+                    "--window-width=\(width)", "--keyboard=uhid", "--shortcut-mod=ralt"]
+        if placement == "bottom", let screen = NSScreen.screens.first {
+            let usable = screen.visibleFrame
+            let size = await Bridge.run(adb, ["-s", target, "shell", "wm", "size"])
+            let pair = size.split(whereSeparator: \.isWhitespace).last?.split(separator: "x").compactMap { Double($0) }
+            let aspect = pair.flatMap { $0.count == 2 && $0[0] > 0 ? $0[1] / $0[0] : nil } ?? 2.33
+            let safeWidth = min(width, max(100, Int((usable.height - 65) / aspect)))
+            args[2] = "--window-width=\(safeWidth)"
+            let y = max(screen.frame.maxY - usable.maxY + 32,
+                        screen.frame.maxY - usable.minY - Double(safeWidth) * aspect - 50)
+            args += ["--window-x=\(Int(usable.minX) + 12)", "--window-y=\(Int(y))"]
+        }
+        if screenOff { args.append("--turn-screen-off") }
+        if top { args.append("--always-on-top") }
+        if mouseBack { args.append("--mouse-bind=bhbn:++++") }
+
+        let child = Process()
+        let pipe = Pipe()
+        child.executableURL = engine
+        child.arguments = args
+        child.standardOutput = pipe
+        child.standardError = pipe
+        var env = ProcessInfo.processInfo.environment
+        env["ADB"] = adb.path
+        env["SCRCPY_SERVER_PATH"] = engine.deletingLastPathComponent().appendingPathComponent("scrcpy-server").path
+        env["SIDEFLIP_OPACITY"] = String(opacity)
+        env["SIDEFLIP_COMMAND"] = command ? "1" : nil
+        env["SIDEFLIP_HANGUL"] = hangul ? "1" : nil
+        env["SIDEFLIP_ESCAPE"] = escape ? "1" : nil
+        child.environment = env
+        pendingOutput.removeAll()
+        lastOutput = ""
+        device = target
+        isFocused = false
+        // Consume bytes in transport order, including lines split across reads.
+        let stream = AsyncStream<Data> { continuation in
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                let data = handle.availableData
+                if data.isEmpty {
+                    handle.readabilityHandler = nil
+                    continuation.finish()
+                } else {
+                    continuation.yield(data)
+                }
+            }
+        }
+        do {
+            try child.run()
+            process = child
+            running = true
+            status = "미러링 화면을 여는 중…"
+            Task {
+                for await chunk in stream where process === child { consume(chunk) }
+                child.waitUntilExit()
+                guard process === child else { return }
+                blurTask?.cancel()
+                process = nil
+                running = false
+                ready = false
+                status = child.terminationStatus == 0 || child.terminationReason == .uncaughtSignal
+                    ? "미러링이 종료됐어요."
+                    : (lastOutput.isEmpty ? "미러링 연결이 끊겼어요." : lastOutput)
+            }
+        } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            status = "미러링을 시작할 수 없어요. \(error.localizedDescription)"
+        }
+    }
+
+    private func consume(_ chunk: Data) {
+        pendingOutput.append(chunk)
+        while let end = pendingOutput.firstIndex(of: 10) {
+            let line = String(decoding: pendingOutput[..<end], as: UTF8.self)
+            pendingOutput.removeSubrange(...end)
+            switch line {
+            case "SIDEFLIP_READY":
+                ready = true
+                status = "미러링 중"
+            case "SIDEFLIP_FOCUS":
+                isFocused = true
+                blurTask?.cancel()
+            case "SIDEFLIP_BLUR":
+                guard isFocused && foregroundProtection else { continue }
+                isFocused = false
+                blurTask?.cancel()
+                blurTask = Task {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard !Task.isCancelled, let adb = Bridge.adb else { return }
+                    let target = device
+                    let active = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "activity", "activities"])
+                    guard !Task.isCancelled, running, !isFocused, foregroundProtection,
+                          AppProfile.kakaoTalk.isForeground(in: active) else { return }
+                    _ = await Bridge.run(adb, ["-s", target, "shell", "input", "keyevent", "KEYCODE_HOME"])
+                }
+            default:
+                if line.contains("ERROR") || line.contains("dyld") || line.contains("Library not loaded") {
+                    lastOutput = String(line.prefix(260))
+                }
+            }
+        }
+    }
+
+    func stop() { blurTask?.cancel(); process?.terminate() }
+
+    func open(_ profile: AppProfile) async {
+        guard ready, let adb = Bridge.adb else { return }
+        let result = await Bridge.run(adb, ["-s", device] + profile.launchArguments)
+        if !result.contains("Events injected: 1") { status = "\(profile.title)을 열지 못했어요." }
+    }
+}

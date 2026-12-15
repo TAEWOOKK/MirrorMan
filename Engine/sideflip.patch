@@ -1,0 +1,105 @@
+--- a/app/src/util/sdl.c
++++ b/app/src/util/sdl.c
+@@ -34,6 +34,14 @@
+ 
+     window = SDL_CreateWindowWithProperties(props);
+     SDL_DestroyProperties(props);
++    const char *value = getenv("SIDEFLIP_OPACITY");
++    if (window && value) {
++        double opacity = strtod(value, NULL);
++        if (opacity >= .35 && opacity <= 1
++                && !SDL_SetWindowOpacity(window, (float) opacity)) {
++            LOGW("Sideflip opacity: %s", SDL_GetError());
++        }
++    }
+     return window;
+ }
+ 
+--- a/app/src/screen.c
++++ b/app/src/screen.c
+@@ -1,6 +1,8 @@
+ #include "screen.h"
+ 
+ #include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <SDL3/SDL.h>
+ 
+@@ -1231,6 +1233,8 @@
+             screen->content_size = get_oriented_size(screen->frame_size,
+                                                      screen->orientation);
+             sc_screen_show_initial_window(screen);
++            puts("SIDEFLIP_READY");
++            fflush(stdout);
+ 
+             if (sc_screen_is_relative_mode(screen)) {
+                 // Capture mouse on start
+@@ -1248,6 +1252,12 @@
+             }
+             return true;
+         }
++        case SDL_EVENT_WINDOW_FOCUS_LOST:
++        case SDL_EVENT_WINDOW_FOCUS_GAINED:
++            puts(event->type == SDL_EVENT_WINDOW_FOCUS_LOST
++                 ? "SIDEFLIP_BLUR" : "SIDEFLIP_FOCUS");
++            fflush(stdout);
++            break;
+         case SDL_EVENT_WINDOW_EXPOSED:
+             sc_screen_render(screen, true);
+             return true;
+--- a/app/src/input_manager.c
++++ b/app/src/input_manager.c
+@@ -422,6 +422,52 @@
+     bool video = im->screen->video;
+     bool disconnected = im->disconnected;
+ 
++    SDL_KeyboardEvent mapped = *event;
++    bool down_event = event->type == SDL_EVENT_KEY_DOWN;
++    if (control && !paused && !disconnected && !im->camera) {
++        if (getenv("SIDEFLIP_ESCAPE") && event->scancode == SDL_SCANCODE_ESCAPE) {
++            if (!event->repeat) {
++                action_back(im, down_event ? SC_ACTION_DOWN : SC_ACTION_UP);
++            }
++            return;
++        }
++        if (getenv("SIDEFLIP_HANGUL") && event->scancode == SDL_SCANCODE_F18) {
++            if (down_event && !event->repeat) {
++                SDL_KeyboardEvent key = *event;
++                key.key = SDLK_LSHIFT;
++                key.scancode = SDL_SCANCODE_LSHIFT;
++                key.mod = SDL_KMOD_LSHIFT;
++                sc_input_manager_process_key(im, &key);
++                key.key = SDLK_SPACE;
++                key.scancode = SDL_SCANCODE_SPACE;
++                sc_input_manager_process_key(im, &key);
++                key.type = SDL_EVENT_KEY_UP;
++                sc_input_manager_process_key(im, &key);
++                key.key = SDLK_LSHIFT;
++                key.scancode = SDL_SCANCODE_LSHIFT;
++                key.mod = 0;
++                sc_input_manager_process_key(im, &key);
++            }
++            return;
++        }
++        if (getenv("SIDEFLIP_COMMAND")) {
++            if (mapped.mod & SDL_KMOD_LGUI) {
++                mapped.mod = (mapped.mod & ~SDL_KMOD_LGUI) | SDL_KMOD_LCTRL;
++            }
++            if (mapped.mod & SDL_KMOD_RGUI) {
++                mapped.mod = (mapped.mod & ~SDL_KMOD_RGUI) | SDL_KMOD_RCTRL;
++            }
++            if (mapped.scancode == SDL_SCANCODE_LGUI) {
++                mapped.scancode = SDL_SCANCODE_LCTRL;
++                mapped.key = SDLK_LCTRL;
++            }
++            if (mapped.scancode == SDL_SCANCODE_RGUI) {
++                mapped.scancode = SDL_SCANCODE_RCTRL;
++                mapped.key = SDLK_RCTRL;
++            }
++            event = &mapped;
++        }
++    }
+     SDL_Keycode sdl_keycode = event->key;
+     uint16_t mod = sc_sdl_mod_normalize(event->mod);
+     bool down = event->type == SDL_EVENT_KEY_DOWN;

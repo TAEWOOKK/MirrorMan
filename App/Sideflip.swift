@@ -1,0 +1,180 @@
+import SwiftUI
+
+@main
+struct SideflipApp: App {
+    @StateObject private var mirror = MirrorSession()
+
+    var body: some Scene {
+        Window("Sideflip", id: "main") {
+            Dashboard(mirror: mirror)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    mirror.stop()
+                }
+        }
+        .defaultSize(width: 760, height: 620)
+    }
+}
+
+final class ConnectionForm: ObservableObject {
+    @Published var tab = "connection"
+    @Published var pairAddress = ""
+    @Published var code = ""
+    @Published var address = ""
+}
+
+struct Dashboard: View {
+    @ObservedObject var mirror: MirrorSession
+    @StateObject private var form = ConnectionForm()
+    @AppStorage("width") private var width = 328.0
+    @AppStorage("placement") private var placement = "bottom"
+    @AppStorage("opacity") private var opacity = 1.0
+    @AppStorage("screenOff") private var screenOff = true
+    @AppStorage("top") private var top = false
+    @AppStorage("mouseBack") private var mouseBack = true
+    @AppStorage("command") private var command = true
+    @AppStorage("hangul") private var hangul = true
+    @AppStorage("escape") private var escape = true
+    @AppStorage("bluetooth") private var bluetooth = ""
+    @AppStorage("kakaoAway") private var kakaoAway = false
+    private let accent = Color(red: 0.19, green: 0.40, blue: 0.85)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable().frame(width: 48, height: 48).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Sideflip").font(.system(size: 27, weight: .bold))
+                    Text("Android 화면과 입력을 Mac에서").foregroundStyle(.secondary)
+                }
+                Spacer()
+                if mirror.running {
+                    Button("미러링 종료", role: .destructive, action: mirror.stop)
+                } else {
+                    Button("미러링 시작", action: start)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(mirror.busy || !mirror.devices.contains { $0.id == mirror.selected })
+                }
+            }
+            .padding(.horizontal, 24).padding(.vertical, 16)
+            Divider()
+            TabView(selection: $form.tab) {
+                connection.tabItem { Label("연결", systemImage: "link") }.tag("connection")
+                display.tabItem { Label("미러링 창", systemImage: "macwindow") }.tag("display")
+                keys.tabItem { Label("키보드와 마우스", systemImage: "keyboard") }.tag("keys")
+                profiles.tabItem { Label("앱별 설정", systemImage: "square.grid.2x2") }.tag("apps")
+            }
+            .padding(.horizontal, 20).padding(.vertical, 12)
+            Divider()
+            HStack(spacing: 10) {
+                if mirror.busy || (mirror.running && !mirror.ready) {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: mirror.ready ? "checkmark.circle.fill" : "info.circle")
+                        .foregroundStyle(mirror.ready ? accent : Color.secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(mirror.status).font(.callout).textSelection(.enabled)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 24).padding(.vertical, 12)
+        }
+        .frame(minWidth: 550, minHeight: 430)
+        .tint(accent)
+        .task {
+            mirror.foregroundProtection = kakaoAway
+            await mirror.refresh()
+        }
+        .onChange(of: kakaoAway) { _, value in mirror.foregroundProtection = value }
+    }
+
+    private var connection: some View {
+        Form {
+            Section("연결된 기기") {
+                Picker("휴대전화", selection: $mirror.selected) {
+                    Text("선택하세요").tag("")
+                    ForEach(mirror.devices) { item in
+                        Text("\(item.name) · \(item.wireless ? "Wi-Fi" : "USB") · \(item.id)").tag(item.id)
+                    }
+                }
+                Button("기기 새로고침") { Task { await mirror.refresh() } }
+                TextField("블루투스 주소 (선택)", text: $bluetooth, prompt: Text("00:11:22:33:44:55"))
+                hint("주소를 지정하면 해당 블루투스 기기가 연결된 상태에서만 미러링을 시작해요.")
+            }
+            Section("Wi-Fi 페어링") {
+                TextField("페어링 주소", text: $form.pairAddress, prompt: Text("192.168.0.10:37001"))
+                SecureField("페어링 코드", text: $form.code)
+                Button("이 Mac과 페어링") {
+                    let temporaryCode = form.code
+                    form.code = ""
+                    Task { await mirror.wireless(form.pairAddress.trimmingCharacters(in: .whitespaces), code: temporaryCode) }
+                }.disabled(form.pairAddress.isEmpty || form.code.isEmpty)
+                hint("폰의 개발자 옵션 → 무선 디버깅 → 페어링 코드로 기기 페어링에 표시되는 주소와 코드를 사용하세요.")
+            }
+            Section("Wi-Fi 연결") {
+                TextField("연결 주소", text: $form.address, prompt: Text("192.168.0.10:41001"))
+                Button("Wi-Fi로 연결") {
+                    Task { await mirror.wireless(form.address.trimmingCharacters(in: .whitespaces)) }
+                }.disabled(form.address.isEmpty)
+                hint("무선 디버깅 첫 화면의 주소를 사용하세요. 이미 목록에 보이는 기기는 바로 선택할 수 있어요.")
+            }
+        }
+        .formStyle(.grouped)
+        .disabled(mirror.busy || mirror.running)
+    }
+
+    private var display: some View {
+        Form {
+            Section("시작할 때") {
+                Slider(value: $width, in: 200...600, step: 1) { Text("기본 너비 · \(Int(width)) pt") }
+                Picker("시작 위치", selection: $placement) {
+                    Text("왼쪽 아래").tag("bottom")
+                    Text("자동").tag("auto")
+                }
+                Slider(value: $opacity, in: 0.35...1, step: 0.05) {
+                    Text("불투명도 · \(Int((opacity * 100).rounded()))%")
+                }
+                Toggle("항상 위에 표시", isOn: $top)
+                Toggle("휴대전화 화면 끄기", isOn: $screenOff)
+                hint("창 설정은 다음 미러링부터 적용돼요. 패턴과 비밀번호는 휴대전화에서 직접 입력하세요.")
+            }
+        }.formStyle(.grouped)
+    }
+
+    private var keys: some View {
+        Form {
+            Section("미러링 창에서만 적용") {
+                Toggle("마우스 옆 버튼으로 뒤로 가기", isOn: $mouseBack)
+                Toggle("Command를 Android Control로 전달", isOn: $command)
+                Toggle("F18 한영 키로 언어 전환", isOn: $hangul)
+                Toggle("Esc로 Android 뒤로 가기", isOn: $escape)
+                hint("다음 미러링부터 적용돼요. macOS가 F18을 먼저 처리하면 미러링 창에서 Shift + 스페이스로 전환할 수 있어요.")
+            }
+        }.formStyle(.grouped)
+    }
+
+    private var profiles: some View {
+        Form {
+            ForEach(AppProfile.allCases, id: \.self) { profile in
+                Section(profile.title) {
+                    Button("휴대전화에서 카카오톡 열기") { Task { await mirror.open(profile) } }
+                        .disabled(!mirror.ready)
+                    Toggle("다른 Mac 앱으로 이동하면 카톡을 뒤로 보내기", isOn: $kakaoAway)
+                    hint("미러링 창에서 벗어날 때 카톡이 폰의 전면에 있으면 홈 화면으로 이동해요. 이미 읽은 메시지의 상태는 되돌릴 수 없어요.")
+                }
+            }
+        }.formStyle(.grouped)
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(.secondary)
+    }
+
+    private func start() {
+        Task {
+            await mirror.start(width: Int(width), placement: placement, opacity: opacity,
+                               screenOff: screenOff, top: top, mouseBack: mouseBack,
+                               command: command, hangul: hangul, escape: escape, bluetooth: bluetooth)
+        }
+    }
+}
