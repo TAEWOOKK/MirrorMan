@@ -109,6 +109,10 @@ struct ReadmeRenderer {
             .background(Color(nsColor: .windowBackgroundColor)),
                    size: NSSize(width: 760, height: 440),
                    path: root.appendingPathComponent("sideflip-keyboard.png"))
+        try render(Dashboard(mirror: mock, initialTab: "apps").defaultAppStorage(preferences)
+            .background(Color(nsColor: .windowBackgroundColor)),
+                   size: NSSize(width: 760, height: 580),
+                   path: root.appendingPathComponent("sideflip-apps.png"))
     }
 
     @MainActor private static func render<Content: View>(_ view: Content, size: NSSize, path: URL) throws {

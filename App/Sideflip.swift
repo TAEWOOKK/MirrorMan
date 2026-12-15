@@ -143,11 +143,20 @@ struct Dashboard: View {
         // Inactive offscreen macOS tab bars cannot be rasterized reliably.
         // Render the real settings pane with its title for the README.
         VStack(alignment: .leading, spacing: 4) {
-            Label(form.tab == "keys" ? "키보드와 마우스" : "미러링 창",
-                  systemImage: form.tab == "keys" ? "keyboard" : "macwindow")
-                .font(.headline)
-                .padding(.horizontal, 8).padding(.top, 4)
-            if form.tab == "keys" { keys } else { display }
+            switch form.tab {
+            case "apps":
+                profiles
+            case "keys":
+                Label("키보드와 마우스", systemImage: "keyboard")
+                    .font(.headline)
+                    .padding(.horizontal, 8).padding(.top, 4)
+                keys
+            default:
+                Label("미러링 창", systemImage: "macwindow")
+                    .font(.headline)
+                    .padding(.horizontal, 8).padding(.top, 4)
+                display
+            }
         }
         #else
         TabView(selection: $form.tab) {
@@ -359,24 +368,103 @@ struct Dashboard: View {
     }
 
     private var profiles: some View {
-        Form {
-            ForEach(AppProfile.allCases, id: \.self) { profile in
-                Section(profile.title) {
-                    Button("휴대전화에서 \(profile.title) 열기") { Task { await mirror.open(profile) } }
-                        .disabled(!mirror.ready)
-                    switch profile {
-                    case .kakaoTalk:
-                        Toggle("Enter로 전송", isOn: $kakaoEnter)
-                        hint("카카오톡이 폰의 전면에 있을 때 Enter를 Shift + Enter로 보내요. 다음 미러링부터 적용돼요.")
-                        Toggle("다른 Mac 앱으로 이동하면 카톡을 뒤로 보내기", isOn: $kakaoAway)
-                        hint("미러링 창에서 벗어날 때 카톡이 폰의 전면에 있으면 홈 화면으로 이동해요. 이미 읽은 메시지의 상태는 되돌릴 수 없어요.")
-                    case .instagram:
-                        Toggle("DM에서 Enter로 전송", isOn: $instagramEnter)
-                        hint("DM 입력칸에 커서가 있고 전송 버튼이 보일 때 Enter로 전송해요. 다음 미러링부터 적용돼요.")
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("앱별 설정").font(.title3.bold())
+                    hint("미러링 중 앱마다 다르게 동작할 옵션을 선택하세요.")
+                }
+                .padding(.bottom, 3)
+                profileCard(.kakaoTalk) {
+                    profileOption("Enter로 전송", icon: "return",
+                                  detail: "카카오톡에서 Enter를 Shift + Enter로 전달해요.",
+                                  enabled: $kakaoEnter)
+                    Divider()
+                    profileOption("다른 Mac 앱으로 이동하면 카톡 뒤로 보내기", icon: "rectangle.portrait.and.arrow.right",
+                                  detail: "미러링 창을 떠날 때 카톡이 열려 있으면 폰을 홈으로 보내요.",
+                                  enabled: $kakaoAway)
+                }
+                profileCard(.instagram) {
+                    profileOption("DM에서 Enter로 전송", icon: "paperplane",
+                                  detail: "DM 입력칸에 커서가 있고 전송 버튼이 보일 때 동작해요.",
+                                  enabled: $instagramEnter)
+                }
+                hint("Enter 전송 옵션은 미러링을 다시 시작하면 적용돼요.")
+            }
+            .frame(maxWidth: 680)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func profileCard<Content: View>(_ app: AppProfile,
+                                             @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                profileIcon(app)
+                Text(app.title).font(.headline)
+                Spacer(minLength: 12)
+                Button { Task { await mirror.open(app) } } label: {
+                    Label("폰에서 열기", systemImage: "arrow.up.right")
+                }
+                .buttonStyle(.bordered)
+                .disabled(!mirror.ready)
+                .accessibilityLabel("휴대전화에서 \(app.title) 열기")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            Divider()
+            VStack(alignment: .leading, spacing: 0, content: content)
+                .padding(.horizontal, 16)
+        }
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 15))
+        .overlay {
+            RoundedRectangle(cornerRadius: 15)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.62))
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func profileIcon(_ app: AppProfile) -> some View {
+        let name = app == .kakaoTalk ? "KakaoTalk" : "Instagram"
+        #if SIDEFLIP_DOCS
+        let url: URL? = URL(fileURLWithPath: "App/BrandIcons/\(name).png")
+        #else
+        let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "BrandIcons")
+        #endif
+        return Group {
+            if let url, let icon = NSImage(contentsOf: url) {
+                Image(nsImage: icon).resizable().scaledToFit()
+            } else {
+                Image(systemName: app == .kakaoTalk ? "bubble.left.fill" : "camera")
+                    .font(.title3)
+            }
+        }
+        .frame(width: 42, height: 42)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .accessibilityHidden(true)
+    }
+
+    private func profileOption(_ title: String, icon: String, detail: String,
+                               enabled: Binding<Bool>) -> some View {
+        Toggle(isOn: enabled) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: icon)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.body.weight(.medium))
+                    hint(detail)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }.formStyle(.grouped)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        .padding(.vertical, 11)
     }
 
     private func hint(_ text: String) -> some View {

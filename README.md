@@ -32,6 +32,8 @@ Sideflip은 Android를 Mac에서 미러링하고 Apple의 iPhone 미러링을 �
 
 상단의 **iPhone → iPhone 미러링 열기**를 누르면 macOS 기본 앱이 열립니다. 같은 Apple 계정, Wi-Fi, Bluetooth를 사용하고 iPhone을 잠근 상태로 가까이에 두세요. 처음 암호 입력 요청이 나오면 iPhone에서 직접 인증합니다. Android의 패턴 가이드와 Sideflip 키 매핑은 Android 연결에 적용됩니다. [Apple의 iPhone 미러링 안내](https://support.apple.com/ko-kr/120421)
 
+![카카오톡과 인스타그램의 앱별 설정 카드](docs/images/sideflip-apps.png)
+
 인스타그램은 **앱별 설정 → 인스타그램 → DM에서 Enter로 전송**을 켜고 미러링을 다시 시작하세요. DM 입력칸에 커서가 있고 전송 버튼이 보일 때만 동작합니다. 이때 Sideflip은 현재 보이는 화면의 접근성 구조에서 버튼을 찾습니다. 화면 내용을 저장하지 않습니다.
 
 ## 키보드와 마우스
@@ -77,3 +79,8 @@ export BT_ADDRESS='블루투스_주소'
 ```
 
 화면은 Wi-Fi로 전송됩니다. 폰 화면을 끈 상태로 미러링하며, 잠금 화면은 보호되어 표시되지 않을 수 있습니다. 기본 창 위치는 2560×1440 화면을 기준으로 정해져 있습니다. 키보드나 마우스의 사용자 지정은 별도의 Karabiner-Elements 설정이 필요합니다.
+
+## 아이콘 출처
+
+- [카카오톡 로고](https://commons.wikimedia.org/wiki/File:KakaoTalk_logo.svg) · Kakao Corp.
+- [인스타그램 로고](https://commons.wikimedia.org/wiki/File:Instagram_logo_2022.svg) · Instagram
