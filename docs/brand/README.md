@@ -1,6 +1,6 @@
 # MirrorMan 브랜드
 
-**MirrorMan**을 앱과 문서의 표준 표기로 사용합니다. GitHub 저장소 이름은 `mirrorman`입니다.
+**MirrorMan**을 앱과 문서의 표준 표기로 사용합니다. GitHub 저장소 이름은 `MirrorMan`입니다.
 
 > Control your Android from your Mac.
 

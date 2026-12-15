@@ -4,7 +4,7 @@
 
 MirrorMan은 Android 화면을 Mac의 작은 창에 띄우고 키보드와 마우스로 조작하는 앱입니다. USB 또는 Wi-Fi로 연결한 뒤 창 크기와 위치, 불투명도를 조절할 수 있습니다. 카카오톡과 인스타그램에는 앱별 키 입력 설정을 제공합니다. iPhone은 macOS의 기본 iPhone 미러링으로 연결합니다.
 
-[DMG 다운로드](https://github.com/TAEWOOKK/mirrorman/releases/latest)
+[DMG 다운로드](https://github.com/TAEWOOKK/MirrorMan/releases/latest)
 
 ![MirrorMan의 미러링 창 설정과 실제 Android 16 홈 화면](docs/images/mirrorman-demo.png)
 
