@@ -9,25 +9,26 @@ output="$(cd "$(dirname "$output")" && pwd)/$(basename "$output")"
 mkdir -p .build
 build="$root/.build"
 prefix="$(brew --prefix)"
-version=5.1
-archive="$build/scrcpy-$version.tar.gz"
+engine_version=5.1
+app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' App/Info.plist)"
+archive="$build/scrcpy-$engine_version.tar.gz"
 checksum=af919613f5676cd5310e5b0a4a9bbf58f8f34dd35ff34f00d3ba5f2d93958763
 if [ ! -f "$archive" ]; then
     curl --fail --silent --show-error --location \
-        "https://codeload.github.com/Genymobile/scrcpy/tar.gz/refs/tags/v$version" -o "$archive.tmp"
+        "https://codeload.github.com/Genymobile/scrcpy/tar.gz/refs/tags/v$engine_version" -o "$archive.tmp"
     mv "$archive.tmp" "$archive"
 fi
 printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c -
 server="$prefix/share/scrcpy/scrcpy-server"
 printf '%s  %s\n' 7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739 "$server" | shasum -a 256 -c - || {
-    echo "scrcpy $version 서버가 필요합니다. README의 빌드 조건을 확인하세요." >&2
+    echo "scrcpy $engine_version 서버가 필요합니다. README의 빌드 조건을 확인하세요." >&2
     exit 1
 }
 staging="$(mktemp -d "${TMPDIR:-/tmp}/sideflip.XXXXXX")"
 cleanup() { rm -rf "$staging"; }
 trap cleanup EXIT
 tar -xzf "$archive" -C "$staging"
-source="$staging/scrcpy-$version"
+source="$staging/scrcpy-$engine_version"
 patch -d "$source" -p1 < Engine/sideflip.patch
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export PKG_CONFIG_PATH="$prefix/opt/ffmpeg/lib/pkgconfig:$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -47,7 +48,11 @@ xattr -cr "$app"
 codesign --force --sign - "$contents/Resources/Engine/scrcpy"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
+swift scripts/icon.swift "$staging/Installer.iconset" installer
+iconutil -c icns "$staging/Installer.iconset" -o "$volume/.VolumeIcon.icns"
+xcrun SetFile -a C "$volume"
 ln -s /Applications "$volume/Applications"
 hdiutil create -volname Sideflip -srcfolder "$volume" -format UDZO -ov "$output"
+swift scripts/style-dmg.swift "$output" "$volume/.VolumeIcon.icns" "$app_version"
 hdiutil verify "$output"
 ditto "$app" "$build/Sideflip.app"
