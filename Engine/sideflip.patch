@@ -27,16 +27,41 @@
  #include <string.h>
  #include <SDL3/SDL.h>
  
-@@ -276,6 +279,189 @@
+@@ -276,6 +279,238 @@
                           &screen->rect);
  }
  
 +static void
-+sideflip_dot(SDL_Renderer *renderer, float x, float y, int radius) {
-+    for (int row = -radius; row <= radius; ++row) {
-+        float span = sqrtf(radius * radius - row * row);
-+        SDL_RenderLine(renderer, x - span, y + row, x + span, y + row);
++sideflip_dot(SDL_Renderer *renderer, float x, float y, float radius,
++             SDL_FColor color) {
++    // The outer ramp gives each circle partial pixel coverage on non-Retina displays.
++    enum { SEGMENTS = 48 };
++    const float feather = 1.25f;
++    SDL_FColor edge = color;
++    edge.a = 0.f;
++    SDL_Vertex vertices[1 + SEGMENTS * 2];
++    int indices[SEGMENTS * 9];
++    vertices[0] = (SDL_Vertex) {.position = {x, y}, .color = color};
++    for (int i = 0; i < SEGMENTS; ++i) {
++        float angle = 2.f * (float) M_PI * i / SEGMENTS;
++        float dx = cosf(angle);
++        float dy = sinf(angle);
++        int inner = 1 + 2 * i;
++        int next = 1 + 2 * ((i + 1) % SEGMENTS);
++        vertices[inner] = (SDL_Vertex) {
++            .position = {x + dx * radius, y + dy * radius}, .color = color,
++        };
++        vertices[inner + 1] = (SDL_Vertex) {
++            .position = {x + dx * (radius + feather), y + dy * (radius + feather)},
++            .color = edge,
++        };
++        int *tri = &indices[9 * i];
++        tri[0] = 0; tri[1] = inner; tri[2] = next;
++        tri[3] = inner; tri[4] = inner + 1; tri[5] = next;
++        tri[6] = next; tri[7] = inner + 1; tri[8] = next + 1;
 +    }
++    SDL_RenderGeometry(renderer, NULL, vertices, SDL_arraysize(vertices),
++                       indices, SDL_arraysize(indices));
 +}
 +
 +static SDL_FPoint
@@ -94,24 +119,43 @@
 +    if (length < 1.f) {
 +        return;
 +    }
-+    float x = -dy * radius / length;
-+    float y = dx * radius / length;
++    float nx = -dy / length;
++    float ny = dx / length;
 +    SDL_FColor color = {.r = .66f, .g = .76f, .b = 1.f, .a = 1.f};
-+    SDL_Vertex verts[4] = {
-+        {.position = {a.x + x, a.y + y}, .color = color},
-+        {.position = {a.x - x, a.y - y}, .color = color},
-+        {.position = {b.x - x, b.y - y}, .color = color},
-+        {.position = {b.x + x, b.y + y}, .color = color},
-+    };
-+    const int indices[] = {0, 1, 2, 0, 2, 3};
-+    SDL_RenderGeometry(renderer, NULL, verts, 4, indices, 6);
++    float offsets[] = {-radius - 1.25f, -radius, radius, radius + 1.25f};
++    SDL_Vertex vertices[8];
++    int indices[18];
++    for (int i = 0; i < 4; ++i) {
++        float offset = offsets[i];
++        SDL_FColor band = color;
++        if (i == 0 || i == 3) {
++            band.a = 0.f;
++        }
++        vertices[2 * i] = (SDL_Vertex) {
++            .position = {a.x + nx * offset, a.y + ny * offset}, .color = band,
++        };
++        vertices[2 * i + 1] = (SDL_Vertex) {
++            .position = {b.x + nx * offset, b.y + ny * offset}, .color = band,
++        };
++        if (i < 3) {
++            int j = 2 * i;
++            int *tri = &indices[6 * i];
++            tri[0] = j; tri[1] = j + 1; tri[2] = j + 2;
++            tri[3] = j + 2; tri[4] = j + 1; tri[5] = j + 3;
++        }
++    }
++    SDL_RenderGeometry(renderer, NULL, vertices, SDL_arraysize(vertices),
++                       indices, SDL_arraysize(indices));
 +}
 +
 +static void
 +sideflip_render_guide(struct sc_screen *screen) {
 +    SDL_Renderer *renderer = screen->renderer;
 +    SDL_FRect rect = screen->rect;
-+    int radius = SDL_max(3, (int) (rect.w * .016f));
++    float radius = SDL_max(3.f, rect.w * .0175f);
++    SDL_BlendMode previous_blend = SDL_BLENDMODE_NONE;
++    SDL_GetRenderDrawBlendMode(renderer, &previous_blend);
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 +
 +    // Quiet gradient and a small lock keep the focus on the target grid.
 +    for (int band = 0; band < 48; ++band) {
@@ -150,16 +194,21 @@
 +        SDL_FPoint point = sideflip_guide_point(screen, i);
 +        bool selected = screen->sideflip_guide_trace && sideflip_guide_selected(screen, i);
 +        if (selected) {
-+            SDL_SetRenderDrawColor(renderer, 63, 82, 132, 255);
-+            sideflip_dot(renderer, point.x, point.y, radius * 2);
++            SDL_FColor halo = {.r = .30f, .g = .39f, .b = .63f, .a = .82f};
++            sideflip_dot(renderer, point.x, point.y, radius * 1.9f, halo);
 +        }
-+        SDL_SetRenderDrawColor(renderer, selected ? 180 : 219, selected ? 197 : 227, 250, 255);
-+        sideflip_dot(renderer, point.x, point.y, radius);
++        SDL_FColor dot = {
++            .r = selected ? .72f : .86f,
++            .g = selected ? .78f : .89f,
++            .b = .98f, .a = 1.f,
++        };
++        sideflip_dot(renderer, point.x, point.y, radius, dot);
 +    }
 +    SDL_SetRenderDrawColor(renderer, 178, 188, 213, 255);
 +    SDL_FRect home = {center_x - rect.w * .14f, rect.y + rect.h - rect.w * .038f,
 +                      rect.w * .28f, SDL_max(2.f, rect.w * .007f)};
 +    SDL_RenderFillRect(renderer, &home);
++    SDL_SetRenderDrawBlendMode(renderer, previous_blend);
 +}
 +
 +static bool
@@ -217,7 +266,7 @@
  // render the texture to the renderer
  //
  // Set the update_content_rect flag if the window or content size may have
-@@ -351,6 +537,10 @@
+@@ -351,6 +586,10 @@
      }
  
  end:
@@ -228,7 +277,7 @@
      sc_sdl_render_present(renderer);
  }
  
-@@ -530,6 +720,13 @@
+@@ -530,6 +769,13 @@
  bool
  sc_screen_init(struct sc_screen *screen,
                 const struct sc_screen_params *params) {
@@ -242,7 +291,7 @@
      screen->controller = params->controller;
  
      screen->resize_pending = false;
-@@ -859,6 +1056,9 @@
+@@ -859,6 +1105,9 @@
  
  void
  sc_screen_destroy(struct sc_screen *screen) {
@@ -252,7 +301,7 @@
  #ifndef NDEBUG
      assert(!screen->open);
  #endif
-@@ -1219,9 +1419,107 @@
+@@ -1219,9 +1468,107 @@
      (void) ok; // ignore failure
  }
  
@@ -360,7 +409,7 @@
          case SC_EVENT_OPEN_WINDOW: {
              struct sc_size *size = event->user.data1;
              assert(size);
-@@ -1230,7 +1528,14 @@
+@@ -1230,7 +1577,14 @@
              free(size);
              screen->content_size = get_oriented_size(screen->frame_size,
                                                       screen->orientation);
@@ -375,7 +424,7 @@
  
              if (sc_screen_is_relative_mode(screen)) {
                  // Capture mouse on start
-@@ -1248,6 +1553,12 @@
+@@ -1248,6 +1602,12 @@
              }
              return true;
          }
@@ -388,7 +437,7 @@
          case SDL_EVENT_WINDOW_EXPOSED:
              sc_screen_render(screen, true);
              return true;
-@@ -1277,6 +1588,7 @@
+@@ -1277,6 +1637,7 @@
              }
              return true;
          case SC_EVENT_DEVICE_DISCONNECTED:
