@@ -2,14 +2,19 @@ import SwiftUI
 
 #if !SIDEFLIP_DOCS
 @main
-struct SideflipApp: App {
+struct MirrorManApp: App {
     @StateObject private var mirror = MirrorSession()
 
     var body: some Scene {
-        Window("Sideflip", id: "main") {
+        Window("MirrorMan", id: "main") {
             Dashboard(mirror: mirror)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     mirror.stop()
+                }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { event in
+                    if let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+                        mirror.macAppDidActivate(app)
+                    }
                 }
         }
         .defaultSize(width: 760, height: 620)
@@ -28,6 +33,9 @@ final class ConnectionForm: ObservableObject {
     @Published var code = ""
     @Published var address = ""
     @Published var showUnlockHelp = false
+    @Published var showSetupGuide = false
+    @Published var setupConnection = SetupGuide.Connection.usb
+    @Published var wirelessExpanded = false
     @Published var platform = "android"
     @Published var iPhoneStatus = "Apple의 iPhone 미러링에서 연결을 이어갑니다."
 }
@@ -35,27 +43,32 @@ final class ConnectionForm: ObservableObject {
 struct Dashboard: View {
     @ObservedObject var mirror: MirrorSession
     @StateObject private var form: ConnectionForm
-    @AppStorage("videoQuality") private var quality = VideoQuality.balanced
+    @AppStorage("videoQuality") private var quality = VideoQuality.automatic
+    @AppStorage("hasSeenSetupGuide") private var hasSeenSetupGuide = false
     @AppStorage("mirrorAudio") private var audio = true
     @AppStorage("width") private var width = 328.0
     @AppStorage("placement") private var placement = "bottom"
-    @AppStorage("autoPatternGuide") private var autoPatternGuide = false
+    @AppStorage("autoPatternGuide") private var autoPatternGuide = true
     @AppStorage("patternShowsTrace") private var patternShowsTrace = true
-    @AppStorage("patternCenter") private var patternCenter = 0.60
-    @AppStorage("patternGap") private var patternGap = 0.27
+    @AppStorage("patternCenter") private var patternCenter: Double?
+    @AppStorage("patternGap") private var patternGap: Double?
     @AppStorage("opacity") private var opacity = 1.0
     @AppStorage("screenOff") private var screenOff = true
     @AppStorage("phoneWakeKey") private var wakeKey = PhoneWakeKey.space
     @AppStorage("top") private var top = false
     @AppStorage("mouseBack") private var mouseBack = true
+    @AppStorage("mouseForward") private var mouseForward = true
     @AppStorage("command") private var command = true
     @AppStorage("hangul") private var hangul = true
+    @AppStorage("stableTyping") private var stableTyping = true
     @AppStorage("escape") private var escape = true
     @AppStorage("bluetooth") private var bluetooth = ""
     @AppStorage("instagramEnter") private var instagramEnter = false
     @AppStorage("kakaoEnter") private var kakaoEnter = false
+    @AppStorage("hideKakaoKeyboard") private var hideKakaoKeyboard = false
+    @AppStorage("kakaoFileDrop") private var kakaoFileDrop = true
     @AppStorage("kakaoAway") private var kakaoAway = false
-    private let accent = Color(red: 0.19, green: 0.40, blue: 0.85)
+    private let accent = Color(nsColor: MirrorManBrand.action)
 
     init(mirror: MirrorSession, initialTab: String = "connection") {
         self.mirror = mirror
@@ -68,10 +81,18 @@ struct Dashboard: View {
                 Image(nsImage: NSApplication.shared.applicationIconImage)
                     .resizable().frame(width: 48, height: 48).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Sideflip").font(.system(size: 27, weight: .bold))
+                    Text("MirrorMan").font(.system(size: 27, weight: .semibold))
                     Text("휴대전화 화면과 입력을 Mac에서").foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button {
+                    form.setupConnection = form.platform == "iphone" ? .iphone : .usb
+                    form.showSetupGuide = true
+                } label: {
+                    Label("처음 사용 도움말", systemImage: "questionmark.circle")
+                        .labelStyle(.iconOnly)
+                }
+                .help("처음 사용 도움말")
                 if form.platform == "iphone" {
                     Button("iPhone 미러링 열기", action: openIPhoneMirroring)
                         .buttonStyle(.borderedProminent)
@@ -114,7 +135,7 @@ struct Dashboard: View {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: mirror.ready ? "checkmark.circle.fill" : "info.circle")
-                        .foregroundStyle(mirror.ready ? accent : Color.secondary)
+                        .foregroundStyle(mirror.ready ? Color.primary : Color.secondary)
                         .accessibilityHidden(true)
                 }
                 Text(form.platform == "iphone" ? form.iPhoneStatus : mirror.status).font(.callout).textSelection(.enabled)
@@ -124,9 +145,25 @@ struct Dashboard: View {
         }
         .frame(minWidth: 550, minHeight: 430)
         .tint(accent)
+        .sheet(isPresented: $form.showSetupGuide) {
+            SetupGuide(connection: $form.setupConnection) { isIPhone, showWiFi in
+                form.tab = "connection"
+                form.platform = isIPhone ? "iphone" : "android"
+                form.wirelessExpanded = showWiFi
+            }
+        }
         .task {
             mirror.foregroundProtection = kakaoAway
+            mirror.setKakaoKeyboardHidden(hideKakaoKeyboard)
+            mirror.openKakaoOnFileDrop = kakaoFileDrop
+            updateAppEnter()
             #if !SIDEFLIP_DOCS
+            if !hasSeenSetupGuide {
+                hasSeenSetupGuide = true
+                if UserDefaults.standard.string(forKey: "lastMirrorDevice") == nil {
+                    form.showSetupGuide = true
+                }
+            }
             await mirror.refresh()
             #endif
         }
@@ -140,6 +177,14 @@ struct Dashboard: View {
         .onChange(of: patternGap) { _, _ in updateGuide() }
         .onChange(of: opacity) { _, value in mirror.setOpacity(value) }
         .onChange(of: kakaoAway) { _, value in mirror.foregroundProtection = value }
+        .onChange(of: hideKakaoKeyboard) { _, value in mirror.setKakaoKeyboardHidden(value) }
+        .onChange(of: kakaoFileDrop) { _, value in mirror.openKakaoOnFileDrop = value }
+        .onChange(of: kakaoEnter) { _, _ in updateAppEnter() }
+        .onChange(of: instagramEnter) { _, _ in updateAppEnter() }
+    }
+
+    private func updateAppEnter() {
+        mirror.setAppEnter(kakao: kakaoEnter, instagram: instagramEnter)
     }
 
     @ViewBuilder
@@ -213,10 +258,10 @@ struct Dashboard: View {
     private var unlockHelp: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("잠금 입력 도움").font(.headline)
-            Text("폰에서 패턴 입력 화면을 연 다음, 미러링 창의 점을 폰의 점에 맞추세요. 창에서 마우스를 누른 채 패턴을 그리면 입력이 Android로 전달돼요.")
+            Text("폰에서 패턴 입력 화면을 열면 가이드가 점 위치와 간격을 폰 화면에 맞춰요. 창에서 마우스를 누른 채 패턴을 그리면 입력이 Android로 전달돼요.")
                 .fixedSize(horizontal: false, vertical: true)
             Toggle("패턴 입력 화면에서 자동으로 표시", isOn: $autoPatternGuide)
-            Text("패턴으로 잠그는 갤럭시에서 켜세요. 기기가 잠금 입력 화면의 상태를 알려주면 가이드를 띄워요.")
+            Text("기본으로 켜져 있어요. 지원되는 갤럭시에서 잠금 화면을 위로 밀어 패턴 입력창을 열면 점 가이드가 나타나요. 자동으로 뜨지 않으면 아래 버튼으로 여세요.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if mirror.guideVisible {
@@ -224,7 +269,7 @@ struct Dashboard: View {
             } else {
                 Button("패턴 가이드 표시") {
                     Task {
-                        await mirror.showPatternGuide(center: patternCenter, gap: patternGap)
+                        await mirror.showPatternGuide()
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -233,11 +278,13 @@ struct Dashboard: View {
             Toggle("패턴 선 표시", isOn: $patternShowsTrace)
             Text("드래그하는 동안만 연결선을 보여줘요.")
                 .font(.callout).foregroundStyle(.secondary)
-            Slider(value: $patternCenter, in: 0.25...0.80, step: 0.01) { Text("점 위치 (위·아래)") }
-            Slider(value: $patternGap, in: 0.12...0.40, step: 0.01) { Text("점 간격") }
-            Button("가이드 위치 초기화") {
-                patternCenter = 0.60
-                patternGap = 0.27
+            Slider(value: Binding(get: { patternCenter ?? mirror.patternLayout.centerY },
+                                  set: { patternCenter = $0 }), in: 0.10...0.90) { Text("점 위치 (위·아래)") }
+            Slider(value: Binding(get: { patternGap ?? mirror.patternLayout.stepX },
+                                  set: { patternGap = $0 }), in: 0.05...0.40) { Text("점 간격") }
+            Button("폰 화면에 맞추기") {
+                patternCenter = nil
+                patternGap = nil
             }
             Divider()
             Text("PIN이나 비밀번호는 폰에서 입력 화면을 열고, 미러링 창에 포커스를 둔 상태에서 키보드로 입력하세요. 기기에서 키보드 입력을 허용할 때 사용할 수 있어요.")
@@ -285,7 +332,7 @@ struct Dashboard: View {
 
             if !mirror.running {
                 Section {
-                    DisclosureGroup("처음 Wi-Fi로 연결") {
+                    DisclosureGroup("처음 Wi-Fi로 연결", isExpanded: $form.wirelessExpanded) {
                         hint("휴대전화와 Mac을 같은 Wi-Fi에 연결하세요. 폰의 설정 → 개발자 옵션 → 무선 디버깅을 열어주세요.")
                         LabeledContent("1. 이 Mac과 페어링") {
                             Text("폰에서 ‘페어링 코드로 기기 페어링’을 열어주세요.")
@@ -344,6 +391,7 @@ struct Dashboard: View {
                     Text("왼쪽 아래").tag("bottom")
                     Text("자동").tag("auto")
                 }
+                hint("미러링 창 위쪽 가운데에 마우스를 올리면 창을 옮길 손잡이가 나타나요.")
                 Slider(value: $opacity, in: 0.35...1, step: 0.05) {
                     Text("불투명도 · \(Int((opacity * 100).rounded()))%")
                 }
@@ -356,7 +404,7 @@ struct Dashboard: View {
                         Text(key.title).tag(key)
                     }
                 }
-                hint("기본은 폰 화면을 꺼둬요. 잠겨 있으면 잠금 해제 후 화면을 끕니다. 스페이스바는 잠긴 상태에서만 화면을 켜요.")
+                hint("이 옵션을 끄면 미러링을 종료하거나 다시 시작할 때 꺼진 폰 화면을 그대로 둬요. 잠금 해제가 필요하면 ‘폰 화면 켜기’를 누르세요.")
                 hint("불투명도는 즉시, 시작 설정과 화면 켜기 키는 다음 미러링부터 적용돼요.")
             }
             Section("전송 성능") {
@@ -366,7 +414,7 @@ struct Dashboard: View {
                     }
                 }
                 Toggle("휴대전화 소리를 Mac에서 재생", isOn: $audio)
-                hint("Wi-Fi 영상이 끊기면 ‘Wi-Fi 절약’을 써보세요. 영상 품질과 소리는 다음 미러링부터 적용돼요.")
+                hint("자동은 USB에서 균형, Wi-Fi에서 절약을 사용해요. 영상 품질과 소리는 다음 미러링부터 적용돼요.")
             }
         }.formStyle(.grouped)
     }
@@ -375,8 +423,13 @@ struct Dashboard: View {
         Form {
             Section("미러링 창에서만 적용") {
                 Toggle("마우스 옆 버튼으로 뒤로 가기", isOn: $mouseBack)
+                Toggle("마우스 옆 버튼으로 앞으로 가기", isOn: $mouseForward)
+                hint("앞으로 가기는 방문 기록과 앞으로 가기를 지원하는 앱에서 동작해요.")
+                hint("우클릭은 Android에 그대로 전달해요.")
                 Toggle("Command를 Android Control로 전달", isOn: $command)
                 Toggle("F18 한영 키로 언어 전환", isOn: $hangul)
+                Toggle("글자 반복 방지", isOn: $stableTyping)
+                hint("글자와 숫자는 한 번씩 입력해요. 백스페이스와 방향키는 길게 누를 수 있어요.")
                 Toggle("Esc로 Android 뒤로 가기", isOn: $escape)
                 hint("다음 미러링부터 적용돼요. macOS가 F18을 먼저 처리하면 미러링 창에서 Shift + 스페이스로 전환할 수 있어요.")
             }
@@ -396,8 +449,16 @@ struct Dashboard: View {
                                   detail: "카카오톡에서 Enter를 Shift + Enter로 전달해요.",
                                   enabled: $kakaoEnter)
                     Divider()
+                    profileOption("폰 키패드 숨기기", icon: "keyboard.chevron.compact.down",
+                                  detail: "카톡에서 맥 키보드로 입력해요. 이미 열린 폰 키패드는 한 번 닫아주세요.",
+                                  enabled: $hideKakaoKeyboard)
+                    Divider()
+                    profileOption("Finder 파일을 카톡 공유로 열기", icon: "paperclip",
+                                  detail: "미러링 창에 파일을 하나 놓고, 카톡에서 채팅방과 전송을 확인하세요. 끄면 폰에 복사만 해요.",
+                                  enabled: $kakaoFileDrop)
+                    Divider()
                     profileOption("다른 Mac 앱으로 이동하면 카톡 뒤로 보내기", icon: "rectangle.portrait.and.arrow.right",
-                                  detail: "미러링 창을 떠날 때 카톡이 열려 있으면 폰을 홈으로 보내요.",
+                                  detail: "MirrorMan에서 다른 Mac 앱으로 이동할 때 카톡이 열려 있으면 폰을 홈으로 보내요.",
                                   enabled: $kakaoAway)
                 }
                 profileCard(.instagram) {
@@ -405,7 +466,7 @@ struct Dashboard: View {
                                   detail: "DM 입력칸에 커서가 있고 전송 버튼이 보일 때 동작해요.",
                                   enabled: $instagramEnter)
                 }
-                hint("Enter 전송 옵션은 미러링을 다시 시작하면 적용돼요.")
+                hint("Enter 전송 설정은 미러링 중에도 바로 적용돼요.")
             }
             .frame(maxWidth: 680)
             .padding(.horizontal, 6)
@@ -507,10 +568,10 @@ struct Dashboard: View {
                 guard mirror.selected == address, hasSelectedDevice else { return }
             }
             await mirror.start(width: Int(width), placement: placement, opacity: opacity,
-                               screenOff: screenOff, top: top, mouseBack: mouseBack,
-                               command: command, hangul: hangul, escape: escape, bluetooth: bluetooth,
-                               quality: quality, audio: audio, kakaoEnter: kakaoEnter,
-                               instagramEnter: instagramEnter, wakeKey: wakeKey)
+                               screenOff: screenOff, top: top, mouseBack: mouseBack, mouseForward: mouseForward,
+                               command: command, hangul: hangul, stableTyping: stableTyping,
+                               escape: escape, bluetooth: bluetooth,
+                               quality: quality, audio: audio, wakeKey: wakeKey)
         }
     }
 }

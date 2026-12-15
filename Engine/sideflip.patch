@@ -27,7 +27,7 @@
  #include <string.h>
  #include <SDL3/SDL.h>
  
-@@ -276,6 +279,238 @@
+@@ -276,6 +279,291 @@
                           &screen->rect);
  }
  
@@ -65,15 +65,26 @@
 +}
 +
 +static SDL_FPoint
++sideflip_guide_spacing(const struct sc_screen *screen) {
++    SDL_FRect rect = screen->rect;
++    float x = rect.w * screen->sideflip_guide_step_x;
++    float y = screen->sideflip_guide_step_y > 0
++            ? rect.h * screen->sideflip_guide_step_y : x;
++    return (SDL_FPoint) {x, SDL_min(y, rect.h * .45f)};
++}
++
++static SDL_FPoint
 +sideflip_guide_point(const struct sc_screen *screen, int index) {
 +    SDL_FRect rect = screen->rect;
-+    float gap = rect.w * screen->sideflip_guide_gap;
-+    float offset = (screen->sideflip_guide_center - .50f) * (2520.f / 1080.f) * rect.w;
-+    float center_y = SDL_clamp(rect.y + rect.h / 2 + offset,
-+                               rect.y + gap + 10, rect.y + rect.h - gap - 10);
++    SDL_FPoint step = sideflip_guide_spacing(screen);
++    float padding = SDL_min(rect.w, rect.h) * .025f;
++    float center_x = SDL_clamp(rect.x + rect.w * screen->sideflip_guide_center_x,
++                               rect.x + step.x + padding, rect.x + rect.w - step.x - padding);
++    float center_y = SDL_clamp(rect.y + rect.h * screen->sideflip_guide_center_y,
++                               rect.y + step.y + padding, rect.y + rect.h - step.y - padding);
 +    return (SDL_FPoint) {
-+        rect.x + rect.w / 2 + (index % 3 - 1) * gap,
-+        center_y + (index / 3 - 1) * gap,
++        center_x + (index % 3 - 1) * step.x,
++        center_y + (index / 3 - 1) * step.y,
 +    };
 +}
 +
@@ -97,7 +108,8 @@
 +
 +static void
 +sideflip_guide_sample(struct sc_screen *screen, SDL_FPoint p) {
-+    float threshold = screen->rect.w * screen->sideflip_guide_gap * .23f;
++    SDL_FPoint step = sideflip_guide_spacing(screen);
++    float threshold = SDL_min(step.x, step.y) * .23f;
 +    for (uint8_t i = 0; i < 9; ++i) {
 +        SDL_FPoint point = sideflip_guide_point(screen, i);
 +        float dx = point.x - p.x;
@@ -263,10 +275,51 @@
 +    return false;
 +}
 +
++static SDL_FRect
++sideflip_move_handle(SDL_Window *window) {
++    struct sc_size size = sc_sdl_get_window_size(window);
++    float width = SDL_min(46.f, size.width * .6f);
++    return (SDL_FRect) { (size.width - width) / 2, 7.f, width, 16.f };
++}
++
++static void
++sideflip_render_move_handle(struct sc_screen *screen) {
++    SDL_Renderer *renderer = screen->renderer;
++    SDL_FRect rect = sideflip_move_handle(screen->window);
++    float density = sc_sdl_get_window_pixel_density(screen->window);
++    rect.x *= density;
++    rect.y *= density;
++    rect.w *= density;
++    rect.h *= density;
++
++    SDL_BlendMode previous_blend;
++    SDL_GetRenderDrawBlendMode(renderer, &previous_blend);
++    Uint8 r, g, b, a;
++    SDL_GetRenderDrawColor(renderer, &r, &g, &b, &a);
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    float radius = rect.h / 2;
++    float mid_y = rect.y + radius;
++    SDL_FRect middle = {rect.x + radius, rect.y, rect.w - 2 * radius, rect.h};
++    SDL_SetRenderDrawColor(renderer, 24, 27, 33, 255);
++    SDL_RenderFillRect(renderer, &middle);
++    SDL_FColor background = {24.f / 255, 27.f / 255, 33.f / 255, 1};
++    sideflip_dot(renderer, rect.x + radius, mid_y, radius, background);
++    sideflip_dot(renderer, rect.x + rect.w - radius, mid_y, radius, background);
++    SDL_FColor dot = {.r = .78f, .g = .80f, .b = .84f, .a = 1};
++    float mid_x = rect.x + rect.w / 2;
++    for (int column = -1; column <= 1; ++column) {
++        float x = mid_x + column * 5.f * density;
++        sideflip_dot(renderer, x, mid_y - 2.f * density, 1.f * density, dot);
++        sideflip_dot(renderer, x, mid_y + 2.f * density, 1.f * density, dot);
++    }
++    SDL_SetRenderDrawColor(renderer, r, g, b, a);
++    SDL_SetRenderDrawBlendMode(renderer, previous_blend);
++}
++
  // render the texture to the renderer
  //
  // Set the update_content_rect flag if the window or content size may have
-@@ -351,6 +586,10 @@
+@@ -351,6 +639,13 @@
      }
  
  end:
@@ -274,13 +327,31 @@
 +            && screen->rect.h > screen->rect.w) {
 +        sideflip_render_guide(screen);
 +    }
++    if (screen->sideflip_move_visible) {
++        sideflip_render_move_handle(screen);
++    }
      sc_sdl_render_present(renderer);
  }
  
-@@ -530,6 +769,13 @@
+@@ -527,9 +822,28 @@
+     return SC_SINK_OK;
+ }
+ 
++static SDL_HitTestResult SDLCALL
++sideflip_window_hit_test(SDL_Window *window, const SDL_Point *point, void *data) {
++    struct sc_screen *screen = data;
++    SDL_FRect rect = sideflip_move_handle(window);
++    SDL_FPoint mouse = { point->x, point->y };
++    return !screen->disconnected && !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)
++        && SDL_PointInRectFloat(&mouse, &rect)
++         ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
++}
++
  bool
  sc_screen_init(struct sc_screen *screen,
                 const struct sc_screen_params *params) {
++    screen->sideflip_move_enabled = false;
++    screen->sideflip_move_visible = false;
 +    screen->sideflip_opacity_timer = 0;
 +    screen->sideflip_power_revision = 0;
 +    screen->sideflip_guide_revision = 0;
@@ -291,7 +362,22 @@
      screen->controller = params->controller;
  
      screen->resize_pending = false;
-@@ -859,6 +1105,9 @@
+@@ -624,6 +938,14 @@
+     if (!screen->window) {
+         LOGE("Could not create window: %s", SDL_GetError());
+         goto error_destroy_fps_counter;
++    }
++
++    if (params->window_borderless && getenv("SIDEFLIP_OPACITY_FILE")) {
++        screen->sideflip_move_enabled =
++            SDL_SetWindowHitTest(screen->window, sideflip_window_hit_test, screen);
++        if (!screen->sideflip_move_enabled) {
++            LOGW("Could not enable the window move handle: %s", SDL_GetError());
++        }
+     }
+ 
+     // The window has been created with a size in logical units
+@@ -859,6 +1181,9 @@
  
  void
  sc_screen_destroy(struct sc_screen *screen) {
@@ -301,7 +387,7 @@
  #ifndef NDEBUG
      assert(!screen->open);
  #endif
-@@ -1219,9 +1468,107 @@
+@@ -1219,9 +1544,129 @@
      (void) ok; // ignore failure
  }
  
@@ -374,27 +460,49 @@
 +    }
 +    unsigned long revision;
 +    int visible, trace;
-+    float center, gap;
-+    bool valid = fscanf(file, "%lu %d %f %f %d", &revision, &visible,
-+                        &center, &gap, &trace) == 5;
++    float center_x, center_y, step_x, step_y;
++    bool valid = fscanf(file, "%lu %d %f %f %f %f %d", &revision, &visible,
++                        &center_x, &center_y, &step_x, &step_y, &trace) == 7;
 +    fclose(file);
 +    if (!valid || revision <= screen->sideflip_guide_revision
-+            || !(center >= .25f && center <= .80f)
-+            || !(gap >= .12f && gap <= .40f)) {
++            || !(center_x >= 0 && center_x <= 1 && center_y >= 0 && center_y <= 1)
++            || !(step_x >= .05f && step_x <= .40f && step_y >= 0 && step_y <= 3.f)) {
 +        return false;
 +    }
 +    sideflip_guide_clear(screen);
 +    screen->sideflip_guide_revision = revision;
 +    screen->sideflip_guide_trace = trace == 1;
 +    screen->sideflip_guide_visible = visible == 1;
-+    screen->sideflip_guide_center = center;
-+    screen->sideflip_guide_gap = gap;
++    screen->sideflip_guide_center_x = center_x;
++    screen->sideflip_guide_center_y = center_y;
++    screen->sideflip_guide_step_x = step_x;
++    screen->sideflip_guide_step_y = step_y;
 +    return true;
 +}
 +
  bool
  sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
-+    if (sideflip_guide_track(screen, event)) {
++    bool redraw = sideflip_guide_track(screen, event);
++    if (screen->sideflip_move_enabled && screen->window_shown) {
++        SDL_FPoint mouse;
++        SDL_GetMouseState(&mouse.x, &mouse.y);
++        SDL_FRect hover = sideflip_move_handle(screen->window);
++        hover.x -= 9.f;
++        hover.w += 18.f;
++        hover.h += 7.f;
++        hover.h += hover.y;
++        hover.y = 0.f;
++        bool show_move = !screen->disconnected
++            && SDL_GetMouseFocus() == screen->window
++            && !(SDL_GetWindowFlags(screen->window) & SDL_WINDOW_FULLSCREEN)
++            && event->type != SDL_EVENT_WINDOW_MOUSE_LEAVE
++            && SDL_PointInRectFloat(&mouse, &hover);
++        if (show_move != screen->sideflip_move_visible) {
++            screen->sideflip_move_visible = show_move;
++            redraw = true;
++        }
++    }
++    if (redraw) {
 +        sc_screen_render(screen, false);
 +    }
      switch (event->type) {
@@ -409,7 +517,7 @@
          case SC_EVENT_OPEN_WINDOW: {
              struct sc_size *size = event->user.data1;
              assert(size);
-@@ -1230,7 +1577,14 @@
+@@ -1230,7 +1675,14 @@
              free(size);
              screen->content_size = get_oriented_size(screen->frame_size,
                                                       screen->orientation);
@@ -424,20 +532,22 @@
  
              if (sc_screen_is_relative_mode(screen)) {
                  // Capture mouse on start
-@@ -1248,6 +1602,12 @@
+@@ -1248,6 +1700,14 @@
              }
              return true;
          }
 +        case SDL_EVENT_WINDOW_FOCUS_LOST:
-+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
-+            puts(event->type == SDL_EVENT_WINDOW_FOCUS_LOST
-+                 ? "SIDEFLIP_BLUR" : "SIDEFLIP_FOCUS");
++            if (!screen->disconnected && screen->im.kp
++                    && screen->im.kp->ops->reset) {
++                screen->im.kp->ops->reset(screen->im.kp);
++            }
++            puts("SIDEFLIP_BLUR");
 +            fflush(stdout);
 +            break;
          case SDL_EVENT_WINDOW_EXPOSED:
              sc_screen_render(screen, true);
              return true;
-@@ -1277,6 +1637,7 @@
+@@ -1277,6 +1737,7 @@
              }
              return true;
          case SC_EVENT_DEVICE_DISCONNECTED:
@@ -447,16 +557,20 @@
              if (!screen->window_shown) {
 --- a/app/src/screen.h
 +++ b/app/src/screen.h
-@@ -29,6 +29,17 @@
+@@ -29,6 +29,21 @@
  #endif
  
  struct sc_screen {
 +    SDL_TimerID sideflip_opacity_timer;
++    bool sideflip_move_enabled;
++    bool sideflip_move_visible;
 +    unsigned long sideflip_power_revision;
 +    unsigned long sideflip_guide_revision;
 +    bool sideflip_guide_visible;
-+    float sideflip_guide_center;
-+    float sideflip_guide_gap;
++    float sideflip_guide_center_x;
++    float sideflip_guide_center_y;
++    float sideflip_guide_step_x;
++    float sideflip_guide_step_y;
 +    bool sideflip_guide_trace;
 +    bool sideflip_dragging;
 +    SDL_FPoint sideflip_pointer;
@@ -509,11 +623,22 @@
      assert(im->controller && !im->camera);
  
      struct sc_control_msg msg;
-@@ -412,6 +419,118 @@
+@@ -412,6 +419,129 @@
  
  static void
  sc_input_manager_process_key(struct sc_input_manager *im,
 +                             const SDL_KeyboardEvent *event);
++
++static bool
++sideflip_app_enter_enabled(void) {
++    const char *path = getenv("SIDEFLIP_ENTER_ENABLED_FILE");
++    FILE *file = path ? fopen(path, "r") : NULL;
++    if (!file) {
++        return false;
++    }
++    fclose(file);
++    return true;
++}
 +
 +static void
 +sideflip_replay_enter(struct sc_input_manager *im, bool shift) {
@@ -628,7 +753,7 @@
                               const SDL_KeyboardEvent *event) {
      // some key events do not interact with the device, so process the event
      // even if control is disabled
-@@ -422,6 +541,83 @@
+@@ -422,6 +552,83 @@
      bool video = im->screen->video;
      bool disconnected = im->disconnected;
  
@@ -653,7 +778,7 @@
 +        if (down_event && !event->repeat && control && !paused && !disconnected
 +                && !im->camera && !(event->mod & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT
 +                                               | SDL_KMOD_ALT | SDL_KMOD_GUI))
-+                && getenv("SIDEFLIP_ENTER_FILE")) {
++                && sideflip_app_enter_enabled()) {
 +            if (im->sideflip_enter_deadline) {
 +                sideflip_replay_enter(im, false);
 +            }
@@ -712,7 +837,7 @@
      SDL_Keycode sdl_keycode = event->key;
      uint16_t mod = sc_sdl_mod_normalize(event->mod);
      bool down = event->type == SDL_EVENT_KEY_DOWN;
-@@ -585,7 +781,7 @@
+@@ -585,7 +792,7 @@
                  case SDLK_O:
                      if (control && !repeat && down && !paused) {
                          bool on = shift;
@@ -721,7 +846,39 @@
                      }
                      return;
                  case SDLK_DOWN:
-@@ -1181,6 +1377,9 @@
+@@ -884,6 +1091,11 @@
+             case SC_MOUSE_BINDING_BACK:
+                 if (im->kp) {
+                     press_back_or_turn_screen_on(im, action);
++                }
++                return;
++            case SC_MOUSE_BINDING_FORWARD:
++                if (im->kp) {
++                    send_keycode(im, AKEYCODE_FORWARD, action, "FORWARD");
+                 }
+                 return;
+             case SC_MOUSE_BINDING_HOME:
+@@ -1134,6 +1346,19 @@
+     }
+ 
+     assert(event->type == SDL_EVENT_DROP_FILE);
++
++    if (getenv("SIDEFLIP_FILE_DROP")) {
++        // Encode the path so even a filename containing a line break is one event.
++        flockfile(stdout);
++        fputs("SIDEFLIP_DROP ", stdout);
++        for (const unsigned char *p = (const unsigned char *) event->data; *p; ++p) {
++            printf("%02x", (unsigned) *p);
++        }
++        putchar('\n');
++        fflush(stdout);
++        funlockfile(stdout);
++        return;
++    }
+     char *file = strdup(event->data);
+     if (!file) {
+         LOG_OOM();
+@@ -1181,6 +1406,9 @@
              break;
          case SDL_EVENT_MOUSE_BUTTON_DOWN:
          case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -759,3 +916,355 @@
  sc_input_manager_handle_event(struct sc_input_manager *im,
                                const SDL_Event *event);
  
+--- a/app/src/options.h
++++ b/app/src/options.h
+@@ -208,6 +208,7 @@
+     SC_MOUSE_BINDING_DISABLED,
+     SC_MOUSE_BINDING_CLICK,
+     SC_MOUSE_BINDING_BACK,
++    SC_MOUSE_BINDING_FORWARD,
+     SC_MOUSE_BINDING_HOME,
+     SC_MOUSE_BINDING_APP_SWITCH,
+     SC_MOUSE_BINDING_EXPAND_NOTIFICATION_PANEL,
+--- a/app/src/cli.c
++++ b/app/src/cli.c
+@@ -594,6 +594,7 @@
+                 " '+': forward the click to the device\n"
+                 " '-': ignore the click\n"
+                 " 'b': trigger shortcut BACK (or turn screen on if off)\n"
++                " 'f': trigger shortcut FORWARD\n"
+                 " 'h': trigger shortcut HOME\n"
+                 " 's': trigger shortcut APP_SWITCH\n"
+                 " 'n': trigger shortcut \"expand notification panel\"\n"
+@@ -2355,6 +2356,9 @@
+         case 'b':
+             *b = SC_MOUSE_BINDING_BACK;
+             return true;
++        case 'f':
++            *b = SC_MOUSE_BINDING_FORWARD;
++            return true;
+         case 'h':
+             *b = SC_MOUSE_BINDING_HOME;
+             return true;
+@@ -2366,7 +2370,7 @@
+             return true;
+         default:
+             LOGE("Invalid mouse binding: '%c' "
+-                 "(expected '+', '-', 'b', 'h', 's' or 'n')", c);
++                 "(expected '+', '-', 'b', 'f', 'h', 's' or 'n')", c);
+             return false;
+     }
+ }
+--- a/app/src/control_msg.c
++++ b/app/src/control_msg.c
+@@ -5,6 +5,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++#include "hid/hid_keyboard.h"
+ #include "util/binary.h"
+ #include "util/log.h"
+ #include "util/str.h"
+@@ -171,10 +172,20 @@
+ 
+             return index;
+         case SC_CONTROL_MSG_TYPE_UHID_INPUT:
++        case SC_CONTROL_MSG_TYPE_SIDEFLIP_UHID_TAP: {
++            buf[0] = SC_CONTROL_MSG_TYPE_UHID_INPUT;
+             sc_write16be(&buf[1], msg->uhid_input.id);
+             sc_write16be(&buf[3], msg->uhid_input.size);
+             memcpy(&buf[5], msg->uhid_input.data, msg->uhid_input.size);
+-            return 5 + msg->uhid_input.size;
++            size_t length = 5 + msg->uhid_input.size;
++            if (msg->type == SC_CONTROL_MSG_TYPE_SIDEFLIP_UHID_TAP) {
++                // One queue entry and socket write keep press and release adjacent.
++                memcpy(buf + length, buf, 5);
++                memcpy(buf + length + 5, msg->uhid_input.released_data, msg->uhid_input.size);
++                length *= 2;
++            }
++            return length;
++        }
+         case SC_CONTROL_MSG_TYPE_UHID_DESTROY:
+             sc_write16be(&buf[1], msg->uhid_destroy.id);
+             return 3;
+@@ -311,6 +322,9 @@
+                      msg->uhid_create.report_desc_size);
+             break;
+         }
++        case SC_CONTROL_MSG_TYPE_SIDEFLIP_UHID_TAP:
++            LOG_CMSG("UHID keyboard tap");
++            break;
+         case SC_CONTROL_MSG_TYPE_UHID_INPUT: {
+             char *hex = sc_str_to_hex_string(msg->uhid_input.data,
+                                              msg->uhid_input.size);
+@@ -361,6 +375,15 @@
+     // UHID_INPUT messages for this device to be invalid.
+     // Cannot drop UHID_DESTROY messages either, because a further UHID_CREATE
+     // with the same id may fail.
++    // Keyboard reports are snapshots. Dropping the release report can
++    // leave Android repeating a key until the next keyboard event.
++    if (msg->type == SC_CONTROL_MSG_TYPE_SIDEFLIP_UHID_TAP) {
++        return false;
++    }
++    if (msg->type == SC_CONTROL_MSG_TYPE_UHID_INPUT
++            && msg->uhid_input.id == SC_HID_ID_KEYBOARD) {
++        return false;
++    }
+     return msg->type != SC_CONTROL_MSG_TYPE_UHID_CREATE
+         && msg->type != SC_CONTROL_MSG_TYPE_UHID_DESTROY;
+ }
+--- a/app/src/trait/key_processor.h
++++ b/app/src/trait/key_processor.h
+@@ -56,6 +56,10 @@
+     void
+     (*process_text)(struct sc_key_processor *kp,
+                     const struct sc_text_event *event);
++
++    // Optional: release all keys when the mirror loses keyboard focus.
++    void
++    (*reset)(struct sc_key_processor *kp);
+ };
+ 
+ #endif
+--- a/app/src/hid/hid_keyboard.h
++++ b/app/src/hid/hid_keyboard.h
+@@ -37,6 +37,9 @@
+ sc_hid_keyboard_init(struct sc_hid_keyboard *hid);
+ 
+ void
++sc_hid_keyboard_generate_empty_input(struct sc_hid_input *hid_input);
++
++void
+ sc_hid_keyboard_generate_open(struct sc_hid_open *hid_open);
+ 
+ void
+--- a/app/src/hid/hid_keyboard.c
++++ b/app/src/hid/hid_keyboard.c
+@@ -199,8 +199,8 @@
+  *                  +---------------+
+  */
+ 
+-static void
+-sc_hid_keyboard_input_init(struct sc_hid_input *hid_input) {
++void
++sc_hid_keyboard_generate_empty_input(struct sc_hid_input *hid_input) {
+     hid_input->hid_id = SC_HID_ID_KEYBOARD;
+     hid_input->size = SC_HID_KEYBOARD_INPUT_SIZE;
+ 
+@@ -266,7 +266,7 @@
+         return false;
+     }
+ 
+-    sc_hid_keyboard_input_init(hid_input);
++    sc_hid_keyboard_generate_empty_input(hid_input);
+ 
+     uint16_t mods = sc_hid_mod_from_sdl_keymod(event->mods_state);
+ 
+@@ -319,7 +319,7 @@
+         return false;
+     }
+ 
+-    sc_hid_keyboard_input_init(hid_input);
++    sc_hid_keyboard_generate_empty_input(hid_input);
+ 
+     unsigned i = 0;
+     if (capslock) {
+--- a/app/src/uhid/keyboard_uhid.c
++++ b/app/src/uhid/keyboard_uhid.c
+@@ -1,6 +1,7 @@
+ #include "keyboard_uhid.h"
+ 
+ #include <assert.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <SDL3/SDL_keyboard.h>
+ #include <SDL3/SDL_keycode.h>
+@@ -17,14 +18,20 @@
+ 
+ static void
+ sc_keyboard_uhid_send_input(struct sc_keyboard_uhid *kb,
+-                            const struct sc_hid_input *hid_input) {
++                            const struct sc_hid_input *hid_input,
++                            const struct sc_hid_input *released) {
+     struct sc_control_msg msg;
+-    msg.type = SC_CONTROL_MSG_TYPE_UHID_INPUT;
++    msg.type = released ? SC_CONTROL_MSG_TYPE_SIDEFLIP_UHID_TAP
++                        : SC_CONTROL_MSG_TYPE_UHID_INPUT;
+     msg.uhid_input.id = hid_input->hid_id;
+ 
+     assert(hid_input->size <= SC_HID_MAX_SIZE);
+     memcpy(msg.uhid_input.data, hid_input->data, hid_input->size);
+     msg.uhid_input.size = hid_input->size;
++    if (released) {
++        assert(released->hid_id == hid_input->hid_id && released->size == hid_input->size);
++        memcpy(msg.uhid_input.released_data, released->data, released->size);
++    }
+ 
+     if (!sc_controller_push_msg(kb->controller, &msg)) {
+         LOGE("Could not push UHID_INPUT message (key)");
+@@ -50,8 +57,14 @@
+ 
+         LOGV("HID keyboard state synchronized");
+ 
+-        sc_keyboard_uhid_send_input(kb, &hid_input);
+-    }
++        sc_keyboard_uhid_send_input(kb, &hid_input, NULL);
++    }
++}
++
++static bool
++sc_keyboard_uhid_is_text_key(enum sc_scancode key) {
++    return (key >= SC_SCANCODE_A && key <= SC_SCANCODE_0)
++        || (key >= SC_SCANCODE_SPACE && key <= SC_SCANCODE_SLASH);
+ }
+ 
+ static void
+@@ -69,6 +82,11 @@
+     }
+ 
+     struct sc_keyboard_uhid *kb = DOWNCAST(kp);
++    bool text_key = kb->stable_typing && sc_keyboard_uhid_is_text_key(event->scancode);
++    if (text_key && event->action == SC_ACTION_UP && !kb->hid.keys[event->scancode]) {
++        // The tap already included its release.
++        return;
++    }
+ 
+     struct sc_hid_input hid_input;
+ 
+@@ -83,8 +101,31 @@
+             // change the modifiers)
+             sc_keyboard_uhid_synchronize_mod(kb);
+         }
+-        sc_keyboard_uhid_send_input(kb, &hid_input);
+-    }
++        uint16_t shortcut_mods = SC_MOD_LCTRL | SC_MOD_RCTRL | SC_MOD_LGUI | SC_MOD_RGUI
++                               | SC_MOD_LALT | SC_MOD_RALT;
++        if (text_key && event->action == SC_ACTION_DOWN && !(event->mods_state & shortcut_mods)) {
++            struct sc_key_event key_up = *event;
++            key_up.action = SC_ACTION_UP;
++            struct sc_hid_input released;
++            bool generated = sc_hid_keyboard_generate_input_from_key(&kb->hid, &released, &key_up);
++            assert(generated);
++            if (generated) {
++                sc_keyboard_uhid_send_input(kb, &hid_input, &released);
++            }
++        } else {
++            sc_keyboard_uhid_send_input(kb, &hid_input, NULL);
++        }
++    }
++}
++
++static void
++sc_key_processor_reset(struct sc_key_processor *kp) {
++    assert(sc_thread_is_main());
++    struct sc_keyboard_uhid *kb = DOWNCAST(kp);
++    sc_hid_keyboard_init(&kb->hid);
++    struct sc_hid_input hid_input;
++    sc_hid_keyboard_generate_empty_input(&hid_input);
++    sc_keyboard_uhid_send_input(kb, &hid_input, NULL);
+ }
+ 
+ static unsigned
+@@ -126,12 +167,14 @@
+ 
+     kb->controller = controller;
+     kb->device_mod = 0;
++    kb->stable_typing = getenv("SIDEFLIP_STABLE_TYPING") != NULL;
+ 
+     static const struct sc_key_processor_ops ops = {
+         .process_key = sc_key_processor_process_key,
+         // Never forward text input via HID (all the keys are injected
+         // separately)
+         .process_text = NULL,
++        .reset = sc_key_processor_reset,
+     };
+ 
+     // Clipboard synchronization is requested over the same control socket, so
+--- a/app/tests/test_control_msg_serialize.c
++++ b/app/tests/test_control_msg_serialize.c
+@@ -5,6 +5,8 @@
+ #include <string.h>
+ 
+ #include "control_msg.h"
++#include "hid/hid_keyboard.h"
++#include "hid/hid_mouse.h"
+ 
+ static void test_serialize_inject_keycode(void) {
+     struct sc_control_msg msg = {
+@@ -537,6 +539,38 @@
+     assert(!memcmp(buf, expected, sizeof(expected)));
+ }
+ 
++static void test_uhid_keyboard_reports_are_not_droppable(void) {
++    struct sc_control_msg msg = {
++        .type = SC_CONTROL_MSG_TYPE_UHID_INPUT,
++        .uhid_input = { .id = SC_HID_ID_KEYBOARD, .size = 8 },
++    };
++    assert(!sc_control_msg_is_droppable(&msg));
++    msg.uhid_input.id = SC_HID_ID_MOUSE;
++    assert(sc_control_msg_is_droppable(&msg));
++}
++
++static void test_serialize_keyboard_tap(void) {
++    struct sc_control_msg msg = {
++        .type = SC_CONTROL_MSG_TYPE_SIDEFLIP_UHID_TAP,
++        .uhid_input = {
++            .id = SC_HID_ID_KEYBOARD,
++            .size = 8,
++            .data = {2, 0, 4, 0, 0, 0, 0, 0},
++            .released_data = {2, 0, 0, 0, 0, 0, 0, 0},
++        },
++    };
++    uint8_t buf[SC_CONTROL_MSG_MAX_SIZE];
++    const uint8_t expected[] = {
++        SC_CONTROL_MSG_TYPE_UHID_INPUT, 0, SC_HID_ID_KEYBOARD, 0, 8,
++        2, 0, 4, 0, 0, 0, 0, 0,
++        SC_CONTROL_MSG_TYPE_UHID_INPUT, 0, SC_HID_ID_KEYBOARD, 0, 8,
++        2, 0, 0, 0, 0, 0, 0, 0,
++    };
++    assert(sc_control_msg_serialize(&msg, buf) == sizeof(expected));
++    assert(!memcmp(buf, expected, sizeof(expected)));
++    assert(!sc_control_msg_is_droppable(&msg));
++}
++
+ int main(int argc, char *argv[]) {
+     (void) argc;
+     (void) argv;
+@@ -557,6 +591,8 @@
+     test_serialize_rotate_device();
+     test_serialize_uhid_create();
+     test_serialize_uhid_input();
++    test_serialize_keyboard_tap();
++    test_uhid_keyboard_reports_are_not_droppable();
+     test_serialize_uhid_destroy();
+     test_serialize_open_hard_keyboard();
+     test_serialize_start_app();
+--- a/app/src/control_msg.h
++++ b/app/src/control_msg.h
+@@ -50,6 +50,8 @@
+     SC_CONTROL_MSG_TYPE_CAMERA_ZOOM_OUT,
+     SC_CONTROL_MSG_TYPE_RESIZE_DISPLAY,
+     SC_CONTROL_MSG_TYPE_SCAN_FILE,
++    // Client-only: serialized as two standard UHID_INPUT messages.
++    SC_CONTROL_MSG_TYPE_SIDEFLIP_UHID_TAP,
+ };
+ 
+ enum sc_copy_key {
+@@ -111,6 +113,7 @@
+             uint16_t id;
+             uint16_t size;
+             uint8_t data[SC_HID_MAX_SIZE];
++            uint8_t released_data[SC_HID_MAX_SIZE]; // Sideflip tap only
+         } uhid_input;
+         struct {
+             uint16_t id;
+--- a/app/src/uhid/keyboard_uhid.h
++++ b/app/src/uhid/keyboard_uhid.h
+@@ -15,6 +15,7 @@
+     struct sc_hid_keyboard hid;
+     struct sc_controller *controller;
+     uint16_t device_mod;
++    bool stable_typing;
+ };
+ 
+ bool

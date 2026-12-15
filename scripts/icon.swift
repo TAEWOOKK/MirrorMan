@@ -1,53 +1,52 @@
 import AppKit
 
-let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-
-let isInstaller = CommandLine.arguments.dropFirst(2).first == "installer"
-
-func draw(size: Int) -> Data {
-    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
-                               bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-    let context = NSGraphicsContext(bitmapImageRep: rep)!
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = context
-    context.cgContext.scaleBy(x: Double(size) / 1024, y: Double(size) / 1024)
-    if isInstaller {
-        let body = NSBezierPath(roundedRect: NSRect(x: 100, y: 115, width: 824, height: 310), xRadius: 100, yRadius: 100)
-        NSGradient(starting: NSColor(srgbRed: 0.28, green: 0.36, blue: 0.51, alpha: 1),
-                   ending: NSColor(srgbRed: 0.66, green: 0.75, blue: 0.85, alpha: 1))!.draw(in: body, angle: 90)
-        let face = NSBezierPath(roundedRect: NSRect(x: 100, y: 174, width: 824, height: 264), xRadius: 91, yRadius: 91)
-        NSGradient(starting: NSColor(srgbRed: 0.51, green: 0.65, blue: 0.80, alpha: 1),
-                   ending: NSColor(srgbRed: 0.88, green: 0.94, blue: 0.99, alpha: 1))!.draw(in: face, angle: 90)
-        NSColor(srgbRed: 0.12, green: 0.23, blue: 0.37, alpha: 1).setFill()
-        NSBezierPath(roundedRect: NSRect(x: 200, y: 154, width: 175, height: 17), xRadius: 8, yRadius: 8).fill()
-        NSColor(srgbRed: 0.53, green: 0.91, blue: 0.86, alpha: 1).setFill()
-        NSBezierPath(ovalIn: NSRect(x: 784, y: 149, width: 31, height: 31)).fill()
-        context.cgContext.translateBy(x: 174, y: 242)
-        context.cgContext.scaleBy(x: 0.66, y: 0.66)
-    }
-    let tile = NSBezierPath(roundedRect: NSRect(x: 92, y: 92, width: 840, height: 840), xRadius: 184, yRadius: 184)
-    NSGradient(starting: NSColor(srgbRed: 0.10, green: 0.18, blue: 0.43, alpha: 1),
-               ending: NSColor(srgbRed: 0.23, green: 0.46, blue: 0.90, alpha: 1))!.draw(in: tile, angle: 54)
-    let phone = NSBezierPath(roundedRect: NSRect(x: 275, y: 235, width: 290, height: 545), xRadius: 62, yRadius: 62)
-    NSColor.white.withAlphaComponent(0.93).setStroke()
-    phone.lineWidth = 38
-    phone.stroke()
-    let hinge = NSBezierPath()
-    hinge.move(to: NSPoint(x: 295, y: 520))
-    hinge.line(to: NSPoint(x: 545, y: 520))
-    hinge.lineWidth = 25
-    NSColor.white.withAlphaComponent(0.55).setStroke()
-    hinge.stroke()
-    let window = NSBezierPath(roundedRect: NSRect(x: 449, y: 320, width: 309, height: 330), xRadius: 55, yRadius: 55)
-    NSColor(srgbRed: 0.53, green: 0.91, blue: 0.86, alpha: 1).setFill()
-    window.fill()
-    NSColor(srgbRed: 0.13, green: 0.37, blue: 0.54, alpha: 1).setFill()
-    NSBezierPath(roundedRect: NSRect(x: 496, y: 583, width: 216, height: 14), xRadius: 7, yRadius: 7).fill()
-    NSGraphicsContext.restoreGraphicsState()
-    return rep.representation(using: .png, properties: [:])!
+let args = CommandLine.arguments
+guard args.count >= 3, let mark = NSImage(contentsOfFile: args[1]) else {
+    fputs("Usage: swift scripts/icon.swift MARK.png OUTPUT.iconset [installer]\n", stderr)
+    exit(1)
 }
+
+let folder = URL(fileURLWithPath: args[2], isDirectory: true)
+try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+let isInstaller = args.dropFirst(3).first == "installer"
+
+func draw(size: Int) throws -> Data {
+    guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
+                                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                        isPlanar: false, colorSpaceName: .deviceRGB,
+                                        bytesPerRow: 0, bitsPerPixel: 0),
+          let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = context
+    context.imageInterpolation = .high
+    let scale = CGFloat(size) / 1024
+    context.cgContext.scaleBy(x: scale, y: scale)
+
+    if isInstaller {
+        let base = NSRect(x: 100, y: 98, width: 824, height: 296)
+        NSColor(srgbRed: 74 / 255, green: 73 / 255, blue: 69 / 255, alpha: 1).setFill()
+        NSBezierPath(roundedRect: base, xRadius: 82, yRadius: 82).fill()
+        NSColor(srgbRed: 185 / 255, green: 182 / 255, blue: 174 / 255, alpha: 1).setFill()
+        NSBezierPath(roundedRect: base.offsetBy(dx: 0, dy: 50), xRadius: 82, yRadius: 82).fill()
+        NSColor(srgbRed: 245 / 255, green: 243 / 255, blue: 238 / 255, alpha: 1).setFill()
+        NSBezierPath(ovalIn: NSRect(x: 782, y: 119, width: 32, height: 18)).fill()
+    }
+
+    let tile = isInstaller ? NSRect(x: 222, y: 304, width: 580, height: 580)
+                           : NSRect(x: 80, y: 80, width: 864, height: 864)
+    let radius = tile.width * 0.22
+    NSBezierPath(roundedRect: tile, xRadius: radius, yRadius: radius).addClip()
+    mark.draw(in: tile)
+
+    guard let png = bitmap.representation(using: .png, properties: [:]) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    return png
+}
+
 for size in [16, 32, 128, 256, 512] {
     try draw(size: size).write(to: folder.appendingPathComponent("icon_\(size)x\(size).png"))
     try draw(size: size * 2).write(to: folder.appendingPathComponent("icon_\(size)x\(size)@2x.png"))

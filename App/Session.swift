@@ -15,22 +15,24 @@ struct AndroidDevice: Identifiable, Sendable {
 }
 
 enum VideoQuality: String, CaseIterable, Identifiable {
-    case balanced, responsive, detailed
+    case automatic, balanced, responsive, detailed
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .automatic: "자동"
         case .balanced: "균형"
         case .responsive: "Wi-Fi 절약"
         case .detailed: "선명하게"
         }
     }
 
-    var arguments: [String] {
+    func arguments(wireless: Bool) -> [String] {
         switch self {
+        case .automatic: (wireless ? VideoQuality.responsive : .balanced).arguments(wireless: wireless)
         case .balanced: ["--max-size=1152", "--max-fps=60", "--video-bit-rate=3M"]
-        case .responsive: ["--max-size=960", "--max-fps=45", "--video-bit-rate=2M"]
+        case .responsive: ["--max-size=768", "--max-fps=30", "--video-bit-rate=1M"]
         case .detailed: ["--max-size=1920", "--max-fps=60", "--video-bit-rate=6M"]
         }
     }
@@ -123,6 +125,15 @@ enum Bridge {
         return currentUser[state].last == "1"
     }
 
+    static func foregroundActivity(_ adb: URL, device: String) async -> String {
+        // Filter on Android, so a large task/window dump doesn't compete with mirroring over ADB.
+        let command = """
+        dumpsys activity activities | grep -m 1 'topResumedActivity=' ||
+        dumpsys activity activities | grep 'mResumedActivity:'
+        """
+        return await run(adb, ["-s", device, "shell", command], timeout: 0.4, requireSuccess: true)
+    }
+
     static func credentialPromptVisible(_ output: String) -> Bool? {
         let prefix = "mPrimaryBouncerFullyShown="
         let states = output.split(separator: "\n").compactMap { line -> Bool? in
@@ -135,6 +146,26 @@ enum Bridge {
             }
         }
         return states.isEmpty ? nil : states.contains(true)
+    }
+
+    static func patternPromptVisible(_ adb: URL, device: String) async -> Bool? {
+        let output = await run(adb, [
+            "-s", device, "shell", "dumpsys", "activity", "service",
+            "com.android.systemui/.SystemUIService", "KeyguardSecUpdateMonitorImpl"
+        ], timeout: 3)
+        return credentialPromptVisible(output)
+    }
+
+    static func hasPatternCredential(_ adb: URL, device: String) async -> Bool {
+        // Only read the current user's credential type. A generic keyguard prompt also opens for PIN or password.
+        let command = #"""
+        user=$(am get-current-user) &&
+        dumpsys lock_settings 2>/dev/null | awk -v user="$user" '
+            $1 == "User" && $2 ~ /^[0-9]+$/ && NF == 2 { current = ($2 == user) }
+            current && $1 == "CredentialType:" { print $2; exit }
+        '
+        """#
+        return await run(adb, ["-s", device, "shell", command], timeout: 2, requireSuccess: true) == "PATTERN"
     }
 
     static func wirelessEndpoints(_ output: String) -> [String] {
@@ -231,12 +262,17 @@ final class MirrorSession: ObservableObject {
     @Published private(set) var displayOffRequested = false
     @Published private(set) var guideVisible = false
     @Published private(set) var guideBusy = false
+    @Published private(set) var patternLayout = PatternGuideLayout.fallback
     @Published var foregroundProtection = false
+    var openKakaoOnFileDrop = true
 
     private var process: Process?
     private var device = ""
-    private var isFocused = false
+    private var wasUsingSideflip = false
     private var blurTask: Task<Void, Never>?
+    private var hideKakaoKeyboard = false
+    private var kakaoKeyboard: KakaoKeyboard?
+    private var fileDropTask: Task<Void, Never>?
     private var pendingOutput = Data()
     private var lastOutput = ""
     private var opacityFile: URL?
@@ -247,6 +283,7 @@ final class MirrorSession: ObservableObject {
     private var powerRevision = 0
     private var guideFile: URL?
     private var enterReplyFile: URL?
+    private var enterEnabledFile: URL?
     private var enterPending: UInt64?
     private var kakaoEnterEnabled = false
     private var instagramEnterEnabled = false
@@ -256,8 +293,8 @@ final class MirrorSession: ObservableObject {
     private var automaticGuideWatch: Task<Void, Never>?
     private var automaticGuideVisible = false
     private var suppressGuideUntilPromptCloses = false
-    private var guideCenter = 0.60
-    private var guideGap = 0.27
+    private var guideCenter: Double?
+    private var guideGap: Double?
     private var guideShowsTrace = true
     private var initialScreenOff = false
     private var unlockTask: Task<Void, Never>?
@@ -358,9 +395,9 @@ final class MirrorSession: ObservableObject {
     }
 
     func start(width: Int, placement: String, opacity: Double, screenOff: Bool,
-               top: Bool, mouseBack: Bool, command: Bool, hangul: Bool, escape: Bool,
-               bluetooth: String, quality: VideoQuality, audio: Bool, kakaoEnter: Bool,
-               instagramEnter: Bool, wakeKey: PhoneWakeKey) async {
+               top: Bool, mouseBack: Bool, mouseForward: Bool, command: Bool, hangul: Bool,
+               stableTyping: Bool, escape: Bool,
+               bluetooth: String, quality: VideoQuality, audio: Bool, wakeKey: PhoneWakeKey) async {
         guard !running, !busy, let adb = Bridge.adb, !selected.isEmpty else { return }
         busy = true
         defer { busy = false }
@@ -378,7 +415,7 @@ final class MirrorSession: ObservableObject {
                 return
             }
         }
-        guard devices.contains(where: { $0.id == target }),
+        guard let phone = devices.first(where: { $0.id == target }),
               await Bridge.run(adb, ["-s", target, "get-state"]) == "device" else {
             status = "선택한 휴대전화가 연결되어 있지 않아요."
             return
@@ -388,8 +425,9 @@ final class MirrorSession: ObservableObject {
             status = "미러링 엔진을 찾을 수 없어요."
             return
         }
-        var args = ["--serial=\(target)", "--window-title=Sideflip · Android",
-                    "--window-width=\(width)", "--keyboard=uhid", "--shortcut-mod=ralt"]
+        var args = ["--serial=\(target)", "--window-title=MirrorMan · Android",
+                    "--window-width=\(width)", "--keyboard=uhid", "--shortcut-mod=ralt",
+                    "--window-borderless"]
         if placement == "bottom", let screen = NSScreen.screens.first {
             let usable = screen.visibleFrame
             let size = await Bridge.run(adb, ["-s", target, "shell", "wm", "size"])
@@ -401,12 +439,18 @@ final class MirrorSession: ObservableObject {
                         screen.frame.maxY - usable.minY - Double(safeWidth) * aspect - 50)
             args += ["--window-x=\(Int(usable.minX) + 12)", "--window-y=\(Int(y))"]
         }
-        args += quality.arguments
+        args += quality.arguments(wireless: phone.wireless)
         if !audio { args.append("--no-audio") }
         initialScreenOff = screenOff
-        if screenOff { args.append("--no-power-on") }
+        if screenOff {
+            // scrcpy's cleanup normally restores the physical display to ON when the session ends.
+            // Sideflip does not use the cleanup-managed touch, stay-awake, or screen-timeout options.
+            args += ["--no-power-on", "--no-cleanup"]
+        }
         if top { args.append("--always-on-top") }
-        if mouseBack { args.append("--mouse-bind=bhbn:++++") }
+        let backBinding = mouseBack ? "b" : "-"
+        let forwardBinding = mouseForward ? "f" : "n"
+        args.append("--mouse-bind=+h\(backBinding)\(forwardBinding):++++")
 
         let child = Process()
         let pipe = Pipe()
@@ -434,23 +478,27 @@ final class MirrorSession: ObservableObject {
         let guideFile = opacityFile.appendingPathExtension("guide")
         self.guideFile = guideFile
         guideRevision = 0
-        kakaoEnterEnabled = kakaoEnter
-        instagramEnterEnabled = instagramEnter
-        let enterFile = kakaoEnter || instagramEnter ? opacityFile.appendingPathExtension("enter") : nil
+        patternLayout = PatternGuideLayout.initial(for: phone)
+        let enterFile = opacityFile.appendingPathExtension("enter")
+        let enterEnabledFile = enterFile.appendingPathExtension("enabled")
         enterReplyFile = enterFile
-        env["SIDEFLIP_ENTER_FILE"] = enterFile?.path
+        self.enterEnabledFile = enterEnabledFile
+        updateEnterEnabledFile()
+        env["SIDEFLIP_ENTER_FILE"] = enterFile.path
+        env["SIDEFLIP_FILE_DROP"] = "1"
+        env["SIDEFLIP_ENTER_ENABLED_FILE"] = enterEnabledFile.path
         env["SIDEFLIP_GUIDE_FILE"] = guideFile.path
         env["SIDEFLIP_POWER_FILE"] = powerFile.path
         env["SIDEFLIP_OPACITY_FILE"] = opacityFile.path
         env["SIDEFLIP_OPACITY"] = String(opacity)
         env["SIDEFLIP_COMMAND"] = command ? "1" : nil
         env["SIDEFLIP_HANGUL"] = hangul ? "1" : nil
+        env["SIDEFLIP_STABLE_TYPING"] = stableTyping ? "1" : nil
         env["SIDEFLIP_ESCAPE"] = escape ? "1" : nil
         child.environment = env
         pendingOutput.removeAll()
         lastOutput = ""
         device = target
-        isFocused = false
         // Consume bytes in transport order, including lines split across reads.
         let stream = AsyncStream<Data> { continuation in
             pipe.fileHandleForReading.readabilityHandler = { handle in
@@ -466,6 +514,7 @@ final class MirrorSession: ObservableObject {
         do {
             try child.run()
             process = child
+            wasUsingSideflip = isSideflipApplication(NSWorkspace.shared.frontmostApplication)
             UserDefaults.standard.set(target, forKey: "lastMirrorDevice")
             if serial.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil {
                 UserDefaults.standard.set(serial, forKey: "lastMirrorSerial")
@@ -478,6 +527,8 @@ final class MirrorSession: ObservableObject {
                 child.waitUntilExit()
                 guard process === child else { return }
                 blurTask?.cancel()
+                fileDropTask?.cancel()
+                fileDropTask = nil
                 unlockTask?.cancel()
                 clearDisplayState()
                 try? FileManager.default.removeItem(at: opacityFile)
@@ -507,9 +558,14 @@ final class MirrorSession: ObservableObject {
             case "SIDEFLIP_READY":
                 ready = true
                 status = "미러링 중"
+                updateKakaoKeyboard()
                 if initialScreenOff && !wakeRequested { setPhoneDisplay(on: false) }
             case "SIDEFLIP_WAKE":
                 wakePhoneDisplay()
+            case let request where request.hasPrefix("SIDEFLIP_DROP "):
+                if let file = AndroidFileDrop.localFile(from: request.dropFirst("SIDEFLIP_DROP ".count)) {
+                    acceptFileDrop(file)
+                }
             case let request where request.hasPrefix("SIDEFLIP_ENTER "):
                 if let revision = UInt64(request.dropFirst("SIDEFLIP_ENTER ".count)) {
                     resolveAppEnter(revision: revision)
@@ -520,23 +576,8 @@ final class MirrorSession: ObservableObject {
                 }
             case "SIDEFLIP_ENTER_CANCEL":
                 instagramSendRevision = nil
-            case "SIDEFLIP_FOCUS":
-                isFocused = true
-                blurTask?.cancel()
             case "SIDEFLIP_BLUR":
                 instagramSendRevision = nil
-                guard isFocused && foregroundProtection else { continue }
-                isFocused = false
-                blurTask?.cancel()
-                blurTask = Task {
-                    try? await Task.sleep(for: .milliseconds(200))
-                    guard !Task.isCancelled, let adb = Bridge.adb else { return }
-                    let target = device
-                    let active = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "activity", "activities"])
-                    guard !Task.isCancelled, running, !isFocused, foregroundProtection,
-                          AppProfile.kakaoTalk.isForeground(in: active) else { return }
-                    _ = await Bridge.run(adb, ["-s", target, "shell", "input", "keyevent", "KEYCODE_HOME"])
-                }
             default:
                 if line.contains("ERROR") || line.contains("dyld") || line.contains("Library not loaded") {
                     lastOutput = String(line.prefix(260))
@@ -545,14 +586,111 @@ final class MirrorSession: ObservableObject {
         }
     }
 
+    private func isSideflipApplication(_ app: NSRunningApplication?) -> Bool {
+        guard let pid = app?.processIdentifier else { return false }
+        return pid == ProcessInfo.processInfo.processIdentifier || pid == process?.processIdentifier
+    }
+
+    func macAppDidActivate(_ app: NSRunningApplication) {
+        guard let child = process else { return }
+        let leftSideflip = wasUsingSideflip
+        wasUsingSideflip = isSideflipApplication(app)
+        if wasUsingSideflip { blurTask?.cancel() }
+        guard leftSideflip, !wasUsingSideflip, ready, foregroundProtection,
+              fileDropTask == nil, let adb = Bridge.adb else { return }
+        blurTask?.cancel()
+        let target = device
+        blurTask = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            let active = await Bridge.foregroundActivity(adb, device: target)
+            guard !Task.isCancelled, process === child, foregroundProtection,
+                  !isSideflipApplication(NSWorkspace.shared.frontmostApplication),
+                  AppProfile.kakaoTalk.isForeground(in: active) else { return }
+            _ = await Bridge.run(adb, ["-s", target, "shell", "input", "keyevent", "KEYCODE_HOME"])
+        }
+    }
+
+    private func acceptFileDrop(_ file: URL) {
+        guard ready, let child = process, let adb = Bridge.adb else { return }
+        guard fileDropTask == nil else {
+            status = "파일을 복사 중이에요. 완료되면 다음 파일을 놓아주세요."
+            return
+        }
+        let target = device
+        let share = openKakaoOnFileDrop
+        blurTask?.cancel()
+        status = "파일을 폰의 다운로드 → MirrorMan에 복사하는 중…"
+        fileDropTask = Task {
+            defer {
+                if process === child { fileDropTask = nil }
+            }
+            let copied = await AndroidFileDrop.copy(file, via: adb, device: target)
+            guard !Task.isCancelled, process === child else { return }
+            guard let copied else {
+                status = "파일을 복사하지 못했어요. 폴더는 압축해서 파일로 놓아주세요."
+                return
+            }
+            guard share else {
+                status = "폰의 다운로드 → MirrorMan에 복사했어요."
+                return
+            }
+            let opened = await copied.openKakaoShare(via: adb, device: target)
+            guard !Task.isCancelled, process === child else { return }
+            status = opened ? "카톡 공유 화면에서 채팅방을 선택하세요."
+                            : "카톡 공유 화면을 열지 못했어요. 다운로드 → MirrorMan에서 파일을 첨부하세요."
+        }
+    }
+
+    func setAppEnter(kakao: Bool, instagram: Bool) {
+        kakaoEnterEnabled = kakao
+        instagramEnterEnabled = instagram
+        if !instagram { instagramSendRevision = nil }
+        updateEnterEnabledFile()
+    }
+
+    func setKakaoKeyboardHidden(_ enabled: Bool) {
+        hideKakaoKeyboard = enabled
+        updateKakaoKeyboard()
+    }
+
+    private func updateKakaoKeyboard() {
+        guard ready, hideKakaoKeyboard, let adb = Bridge.adb else {
+            kakaoKeyboard = nil
+            return
+        }
+        guard kakaoKeyboard == nil else { return }
+        do {
+            kakaoKeyboard = try KakaoKeyboard(adb: adb, device: device)
+        } catch {
+            status = "카톡 키패드 숨기기를 시작하지 못했어요."
+        }
+    }
+
+    private func updateEnterEnabledFile() {
+        guard let enterEnabledFile else { return }
+        do {
+            if kakaoEnterEnabled || instagramEnterEnabled {
+                try Data().write(to: enterEnabledFile, options: .atomic)
+            } else if FileManager.default.fileExists(atPath: enterEnabledFile.path) {
+                try FileManager.default.removeItem(at: enterEnabledFile)
+            }
+        } catch {
+            status = "Enter 전송 설정을 적용하지 못했어요."
+        }
+    }
+
     private func resolveAppEnter(revision: UInt64) {
         guard let adb = Bridge.adb, let child = process, let file = enterReplyFile else { return }
-        let target = device
         enterPending = revision
+        guard kakaoEnterEnabled || instagramEnterEnabled else {
+            try? Data("\(revision) 0".utf8).write(to: file, options: .atomic)
+            return
+        }
+        let target = device
         instagramSendRevision = instagramEnterEnabled ? revision : nil
         Task {
-            let active = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "activity", "activities"],
-                                          timeout: 0.4, requireSuccess: true)
+            let active = await Bridge.foregroundActivity(adb, device: target)
             guard process === child, enterReplyFile == file, enterPending == revision else { return }
             let disposition: Int
             if instagramSendRevision == revision && AppProfile.instagram.isForeground(in: active) {
@@ -578,8 +716,7 @@ final class MirrorSession: ObservableObject {
                 status = "인스타 DM에서 전송 버튼을 확인하지 못했어요. 화면의 전송 버튼을 눌러주세요."
                 return
             }
-            let active = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "activity", "activities"],
-                                          timeout: 0.4, requireSuccess: true)
+            let active = await Bridge.foregroundActivity(adb, device: target)
             guard process === child, instagramSendRevision == revision else { return }
             instagramSendRevision = nil
             guard AppProfile.instagram.isForeground(in: active) else { return }
@@ -683,7 +820,7 @@ final class MirrorSession: ObservableObject {
         }
     }
 
-    func showPatternGuide(center: Double, gap: Double) async {
+    func showPatternGuide() async {
         guard ready, !guideBusy, let adb = Bridge.adb, let child = process else { return }
         guideBusy = true
         defer { guideBusy = false }
@@ -694,7 +831,10 @@ final class MirrorSession: ObservableObject {
             status = "휴대전화가 잠겨 있을 때 패턴 가이드를 사용할 수 있어요."
             return
         }
-        guard writeGuide(visible: true, center: center, gap: gap) else { return }
+        let measured = await PatternGuideLayout.measure(adb: adb, device: target)
+        guard !Task.isCancelled, process === child else { return }
+        if let measured { patternLayout = measured }
+        guard writeGuide(visible: true) else { return }
         automaticGuideVisible = false
         status = "미러링 창의 점을 따라 드래그하세요."
         guideWatch?.cancel()
@@ -727,57 +867,71 @@ final class MirrorSession: ObservableObject {
         }
         let target = device
         automaticGuideWatch = Task {
+            var isPatternPrompt: Bool?
             while !Task.isCancelled && process === child {
                 let lock = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"], timeout: 3)
                 guard !Task.isCancelled, process === child else { return }
                 let locked = Bridge.lockedUser(lock)
                 var visible: Bool?
                 if locked == true {
-                    let prompt = await Bridge.run(adb, [
-                        "-s", target, "shell", "dumpsys", "activity", "service",
-                        "com.android.systemui/.SystemUIService", "KeyguardSecUpdateMonitorImpl"
-                    ], timeout: 3)
+                    visible = await Bridge.patternPromptVisible(adb, device: target)
                     guard !Task.isCancelled, process === child else { return }
-                    visible = Bridge.credentialPromptVisible(prompt)
                 }
                 if visible == true {
-                    if !guideVisible && !suppressGuideUntilPromptCloses
-                        && writeGuide(visible: true, center: guideCenter, gap: guideGap) {
-                        automaticGuideVisible = true
-                        status = "패턴 입력 화면을 감지했어요. 미러링 창에서 패턴을 그리세요."
+                    if isPatternPrompt == nil {
+                        isPatternPrompt = await Bridge.hasPatternCredential(adb, device: target)
+                        guard !Task.isCancelled, process === child else { return }
+                    }
+                    if isPatternPrompt == true && !guideVisible && !guideBusy && !suppressGuideUntilPromptCloses {
+                        let measured = await PatternGuideLayout.measure(adb: adb, device: target)
+                        guard !Task.isCancelled, process === child else { return }
+                        let stillVisible = await Bridge.patternPromptVisible(adb, device: target)
+                        guard !Task.isCancelled, process === child else { return }
+                        if stillVisible == true && !guideVisible && !guideBusy && !suppressGuideUntilPromptCloses {
+                            if let measured { patternLayout = measured }
+                            if writeGuide(visible: true) {
+                                automaticGuideVisible = true
+                                status = "패턴 입력 화면을 감지했어요. 미러링 창에서 패턴을 그리세요."
+                            }
+                        }
                     }
                 } else {
                     if automaticGuideVisible {
                         hidePatternGuide()
                         status = locked == true ? "휴대전화 잠금 대기 중" : "미러링 중"
                     }
-                    if visible == false || locked == false { suppressGuideUntilPromptCloses = false }
+                    if visible == false || locked == false {
+                        isPatternPrompt = nil
+                        suppressGuideUntilPromptCloses = false
+                    }
                 }
                 try? await Task.sleep(for: locked == true ? .milliseconds(600) : .seconds(2))
             }
         }
     }
 
-    func updatePatternGuide(center: Double, gap: Double, showsTrace: Bool) {
+    func updatePatternGuide(center: Double?, gap: Double?, showsTrace: Bool) {
         guideCenter = center
         guideGap = gap
         guideShowsTrace = showsTrace
-        if guideVisible { _ = writeGuide(visible: true, center: center, gap: gap) }
+        if guideVisible { _ = writeGuide(visible: true) }
     }
 
     func hidePatternGuide(manual: Bool = false) {
         guideWatch?.cancel()
         automaticGuideVisible = false
         if manual { suppressGuideUntilPromptCloses = true }
-        if guideVisible { _ = writeGuide(visible: false, center: 0.60, gap: 0.27) }
+        if guideVisible { _ = writeGuide(visible: false) }
     }
 
-    private func writeGuide(visible: Bool, center: Double, gap: Double) -> Bool {
+    private func writeGuide(visible: Bool) -> Bool {
         guard let guideFile else { return false }
         guideRevision += 1
         do {
             // Only persist the visual grid geometry. Pointer events remain in scrcpy's normal input path.
-            try Data("\(guideRevision) \(visible ? 1 : 0) \(center) \(gap) \(guideShowsTrace ? 1 : 0)".utf8)
+            let grid = patternLayout.adjusted(center: guideCenter, gap: guideGap)
+            let value = "\(guideRevision) \(visible ? 1 : 0) \(grid.centerX) \(grid.centerY) \(grid.stepX) \(grid.stepY) \(guideShowsTrace ? 1 : 0)"
+            try Data(value.utf8)
                 .write(to: guideFile, options: .atomic)
             guideVisible = visible
             return true
@@ -788,12 +942,15 @@ final class MirrorSession: ObservableObject {
     }
 
     private func clearDisplayState() {
+        kakaoKeyboard = nil
         wakeLockWatcher?.cancel()
         if let wakeLockFile { try? FileManager.default.removeItem(at: wakeLockFile) }
         wakeLockFile = nil
         wakeRequested = false
         if let enterReplyFile { try? FileManager.default.removeItem(at: enterReplyFile) }
         enterReplyFile = nil
+        if let enterEnabledFile { try? FileManager.default.removeItem(at: enterEnabledFile) }
+        enterEnabledFile = nil
         enterPending = nil
         instagramSendRevision = nil
         guideWatch?.cancel()
@@ -811,7 +968,9 @@ final class MirrorSession: ObservableObject {
     }
 
     func stop() {
+        kakaoKeyboard = nil
         wakeLockWatcher?.cancel()
+        fileDropTask?.cancel()
         instagramSendRevision = nil
         guideWatch?.cancel()
         automaticGuideWatch?.cancel()
