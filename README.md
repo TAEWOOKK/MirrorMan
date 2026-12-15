@@ -32,6 +32,8 @@ Sideflip은 Android를 Mac에서 미러링하고 Apple의 iPhone 미러링을 �
 
 상단의 **iPhone → iPhone 미러링 열기**를 누르면 macOS 기본 앱이 열립니다. 같은 Apple 계정, Wi-Fi, Bluetooth를 사용하고 iPhone을 잠근 상태로 가까이에 두세요. 처음 암호 입력 요청이 나오면 iPhone에서 직접 인증합니다. Android의 패턴 가이드와 Sideflip 키 매핑은 Android 연결에 적용됩니다. [Apple의 iPhone 미러링 안내](https://support.apple.com/ko-kr/120421)
 
+인스타그램은 **앱별 설정 → 인스타그램 → DM에서 Enter로 전송**을 켜고 미러링을 다시 시작하세요. DM 입력칸에 커서가 있고 전송 버튼이 보일 때만 동작합니다. 이때 Sideflip은 현재 보이는 화면의 접근성 구조에서 버튼을 찾습니다. 화면 내용을 저장하지 않습니다.
+
 ## 키보드와 마우스
 
 ![Sideflip의 키보드와 마우스 탭에 표시된 네 가지 옵션](docs/images/sideflip-keyboard.png)

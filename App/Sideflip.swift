@@ -50,6 +50,7 @@ struct Dashboard: View {
     @AppStorage("hangul") private var hangul = true
     @AppStorage("escape") private var escape = true
     @AppStorage("bluetooth") private var bluetooth = ""
+    @AppStorage("instagramEnter") private var instagramEnter = false
     @AppStorage("kakaoEnter") private var kakaoEnter = false
     @AppStorage("kakaoAway") private var kakaoAway = false
     private let accent = Color(red: 0.19, green: 0.40, blue: 0.85)
@@ -361,12 +362,18 @@ struct Dashboard: View {
         Form {
             ForEach(AppProfile.allCases, id: \.self) { profile in
                 Section(profile.title) {
-                    Button("휴대전화에서 카카오톡 열기") { Task { await mirror.open(profile) } }
+                    Button("휴대전화에서 \(profile.title) 열기") { Task { await mirror.open(profile) } }
                         .disabled(!mirror.ready)
-                    Toggle("Enter로 전송", isOn: $kakaoEnter)
-                    hint("카카오톡이 폰의 전면에 있을 때 Enter를 Shift + Enter로 보내요. 다음 미러링부터 적용돼요.")
-                    Toggle("다른 Mac 앱으로 이동하면 카톡을 뒤로 보내기", isOn: $kakaoAway)
-                    hint("미러링 창에서 벗어날 때 카톡이 폰의 전면에 있으면 홈 화면으로 이동해요. 이미 읽은 메시지의 상태는 되돌릴 수 없어요.")
+                    switch profile {
+                    case .kakaoTalk:
+                        Toggle("Enter로 전송", isOn: $kakaoEnter)
+                        hint("카카오톡이 폰의 전면에 있을 때 Enter를 Shift + Enter로 보내요. 다음 미러링부터 적용돼요.")
+                        Toggle("다른 Mac 앱으로 이동하면 카톡을 뒤로 보내기", isOn: $kakaoAway)
+                        hint("미러링 창에서 벗어날 때 카톡이 폰의 전면에 있으면 홈 화면으로 이동해요. 이미 읽은 메시지의 상태는 되돌릴 수 없어요.")
+                    case .instagram:
+                        Toggle("DM에서 Enter로 전송", isOn: $instagramEnter)
+                        hint("DM 입력칸에 커서가 있고 전송 버튼이 보일 때 Enter로 전송해요. 다음 미러링부터 적용돼요.")
+                    }
                 }
             }
         }.formStyle(.grouped)
@@ -398,7 +405,8 @@ struct Dashboard: View {
             await mirror.start(width: Int(width), placement: placement, opacity: opacity,
                                screenOff: screenOff, top: top, mouseBack: mouseBack,
                                command: command, hangul: hangul, escape: escape, bluetooth: bluetooth,
-                               quality: quality, audio: audio, kakaoEnter: kakaoEnter)
+                               quality: quality, audio: audio, kakaoEnter: kakaoEnter,
+                               instagramEnter: instagramEnter)
         }
     }
 }

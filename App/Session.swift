@@ -38,7 +38,14 @@ enum VideoQuality: String, CaseIterable, Identifiable {
 
 enum AppProfile: String, CaseIterable {
     case kakaoTalk = "com.kakao.talk"
-    var title: String { "카카오톡" }
+    case instagram = "com.instagram.android"
+
+    var title: String {
+        switch self {
+        case .kakaoTalk: "카카오톡"
+        case .instagram: "인스타그램"
+        }
+    }
 
     func isForeground(in activities: String) -> Bool {
         let lines = activities.split(separator: "\n")
@@ -221,8 +228,11 @@ final class MirrorSession: ObservableObject {
     private var powerFile: URL?
     private var powerRevision = 0
     private var guideFile: URL?
-    private var kakaoEnterFile: URL?
-    private var kakaoEnterPending: UInt64?
+    private var enterReplyFile: URL?
+    private var enterPending: UInt64?
+    private var kakaoEnterEnabled = false
+    private var instagramEnterEnabled = false
+    private var instagramSendRevision: UInt64?
     private var guideRevision = 0
     private var guideWatch: Task<Void, Never>?
     private var automaticGuideWatch: Task<Void, Never>?
@@ -330,7 +340,8 @@ final class MirrorSession: ObservableObject {
 
     func start(width: Int, placement: String, opacity: Double, screenOff: Bool,
                top: Bool, mouseBack: Bool, command: Bool, hangul: Bool, escape: Bool,
-               bluetooth: String, quality: VideoQuality, audio: Bool, kakaoEnter: Bool) async {
+               bluetooth: String, quality: VideoQuality, audio: Bool, kakaoEnter: Bool,
+               instagramEnter: Bool) async {
         guard !running, !busy, let adb = Bridge.adb, !selected.isEmpty else { return }
         busy = true
         defer { busy = false }
@@ -398,9 +409,11 @@ final class MirrorSession: ObservableObject {
         let guideFile = opacityFile.appendingPathExtension("guide")
         self.guideFile = guideFile
         guideRevision = 0
-        let kakaoFile = kakaoEnter ? opacityFile.appendingPathExtension("enter") : nil
-        kakaoEnterFile = kakaoFile
-        env["SIDEFLIP_KAKAO_FILE"] = kakaoFile?.path
+        kakaoEnterEnabled = kakaoEnter
+        instagramEnterEnabled = instagramEnter
+        let enterFile = kakaoEnter || instagramEnter ? opacityFile.appendingPathExtension("enter") : nil
+        enterReplyFile = enterFile
+        env["SIDEFLIP_ENTER_FILE"] = enterFile?.path
         env["SIDEFLIP_GUIDE_FILE"] = guideFile.path
         env["SIDEFLIP_POWER_FILE"] = powerFile.path
         env["SIDEFLIP_OPACITY_FILE"] = opacityFile.path
@@ -471,12 +484,19 @@ final class MirrorSession: ObservableObject {
                 if initialScreenOff { setPhoneDisplay(on: false) }
             case let request where request.hasPrefix("SIDEFLIP_ENTER "):
                 if let revision = UInt64(request.dropFirst("SIDEFLIP_ENTER ".count)) {
-                    resolveKakaoEnter(revision: revision)
+                    resolveAppEnter(revision: revision)
                 }
+            case let response where response.hasPrefix("SIDEFLIP_SEND_ACCEPTED "):
+                if let revision = UInt64(response.dropFirst("SIDEFLIP_SEND_ACCEPTED ".count)) {
+                    tapInstagramSend(revision: revision)
+                }
+            case "SIDEFLIP_ENTER_CANCEL":
+                instagramSendRevision = nil
             case "SIDEFLIP_FOCUS":
                 isFocused = true
                 blurTask?.cancel()
             case "SIDEFLIP_BLUR":
+                instagramSendRevision = nil
                 guard isFocused && foregroundProtection else { continue }
                 isFocused = false
                 blurTask?.cancel()
@@ -497,16 +517,49 @@ final class MirrorSession: ObservableObject {
         }
     }
 
-    private func resolveKakaoEnter(revision: UInt64) {
-        guard let adb = Bridge.adb, let child = process, let file = kakaoEnterFile else { return }
+    private func resolveAppEnter(revision: UInt64) {
+        guard let adb = Bridge.adb, let child = process, let file = enterReplyFile else { return }
         let target = device
-        kakaoEnterPending = revision
+        enterPending = revision
+        instagramSendRevision = instagramEnterEnabled ? revision : nil
         Task {
             let active = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "activity", "activities"],
                                           timeout: 0.4, requireSuccess: true)
-            guard process === child, kakaoEnterFile == file, kakaoEnterPending == revision else { return }
-            let shift = AppProfile.kakaoTalk.isForeground(in: active)
-            try? Data("\(revision) \(shift ? 1 : 0)".utf8).write(to: file, options: .atomic)
+            guard process === child, enterReplyFile == file, enterPending == revision else { return }
+            let disposition: Int
+            if instagramSendRevision == revision && AppProfile.instagram.isForeground(in: active) {
+                disposition = 2 // Engine consumes Enter and acknowledges before the app taps Send.
+            } else if kakaoEnterEnabled && AppProfile.kakaoTalk.isForeground(in: active) {
+                disposition = 1
+            } else {
+                disposition = 0
+            }
+            try? Data("\(revision) \(disposition)".utf8).write(to: file, options: .atomic)
+        }
+    }
+
+    private func tapInstagramSend(revision: UInt64) {
+        guard instagramSendRevision == revision, let adb = Bridge.adb, let child = process else { return }
+        let target = device
+        Task {
+            let frames = await Bridge.run(adb, ["-s", target, "exec-out", "uiautomator", "dump", "/dev/tty"],
+                                          timeout: 3, requireSuccess: true)
+            guard process === child, instagramSendRevision == revision else { return }
+            guard let point = InstagramComposer.sendPoint(in: frames) else {
+                instagramSendRevision = nil
+                status = "인스타 DM에서 전송 버튼을 확인하지 못했어요. 화면의 전송 버튼을 눌러주세요."
+                return
+            }
+            let active = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "activity", "activities"],
+                                          timeout: 0.4, requireSuccess: true)
+            guard process === child, instagramSendRevision == revision else { return }
+            instagramSendRevision = nil
+            guard AppProfile.instagram.isForeground(in: active) else { return }
+            let failure = await Bridge.run(adb, ["-s", target, "shell", "input", "tap",
+                                                String(Int(point.x)), String(Int(point.y))], timeout: 1)
+            if process === child {
+                status = failure.isEmpty ? "미러링 중" : "인스타 DM 전송 버튼을 누르지 못했어요."
+            }
         }
     }
 
@@ -673,9 +726,10 @@ final class MirrorSession: ObservableObject {
     }
 
     private func clearDisplayState() {
-        if let kakaoEnterFile { try? FileManager.default.removeItem(at: kakaoEnterFile) }
-        kakaoEnterFile = nil
-        kakaoEnterPending = nil
+        if let enterReplyFile { try? FileManager.default.removeItem(at: enterReplyFile) }
+        enterReplyFile = nil
+        enterPending = nil
+        instagramSendRevision = nil
         guideWatch?.cancel()
         automaticGuideWatch?.cancel()
         automaticGuideVisible = false
@@ -691,6 +745,7 @@ final class MirrorSession: ObservableObject {
     }
 
     func stop() {
+        instagramSendRevision = nil
         guideWatch?.cancel()
         automaticGuideWatch?.cancel()
         unlockTask?.cancel()
