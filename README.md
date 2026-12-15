@@ -1,12 +1,10 @@
 # MirrorMan
 
-<img src="docs/brand/mirrorman-mark.png" width="144" alt="페도라를 쓴 남자와 노트북, 스마트폰을 담은 MirrorMan 로고">
-
 **Control your Android from your Mac.**
 
 MirrorMan은 Android 화면을 Mac의 작은 창에 띄우고 키보드와 마우스로 조작하는 앱입니다. USB 또는 Wi-Fi로 연결한 뒤 창 크기와 위치, 불투명도를 조절할 수 있습니다. 카카오톡과 인스타그램에는 앱별 키 입력 설정을 제공합니다. iPhone은 macOS의 기본 iPhone 미러링으로 연결합니다.
 
-[DMG 다운로드](https://github.com/TAEWOOKK/mirrorman/releases/latest) · [브랜드 가이드](docs/brand/README.md)
+[DMG 다운로드](https://github.com/TAEWOOKK/mirrorman/releases/latest)
 
 ![MirrorMan의 미러링 창 설정과 실제 Android 16 홈 화면](docs/images/mirrorman-demo.png)
 
@@ -15,7 +13,7 @@ MirrorMan은 Android 화면을 Mac의 작은 창에 띄우고 키보드와 마�
 ## 설치와 사용
 
 1. DMG를 열고 MirrorMan을 Applications로 드래그합니다. 이 DMG는 Apple Silicon의 macOS 27 이상과 Homebrew 런타임이 필요하며, 임시 서명으로 제공됩니다. Sideflip에서 업데이트하는 경우 기존 앱을 종료한 뒤 MirrorMan을 설치하면 저장한 설정을 이어서 사용할 수 있습니다.
-2. Homebrew에서 미러링 엔진이 사용하는 라이브러리와 ADB를 설치합니다. 기존 `flip` 설정에서 설치한 ADB도 자동으로 찾습니다.
+2. Homebrew에서 미러링 엔진이 사용하는 라이브러리와 ADB를 설치합니다.
 
    ```sh
    brew install scrcpy
@@ -63,39 +61,3 @@ Finder에서 Android 미러링 창에 파일을 하나 놓으면 폰의 **다운
 | Esc | Android 뒤로 가기. 채팅방에서 키보드가 열려 있으면 첫 입력으로 키보드가 닫힐 수 있음 |
 
 각 옵션은 다음 미러링을 시작할 때 적용됩니다.
-
-## DMG 빌드
-
-Xcode Command Line Tools와 `brew install scrcpy meson ninja pkgconf`가 필요합니다. 엔진은 공식 scrcpy 5.1 소스에 [MirrorMan 패치](Engine/sideflip.patch)를 적용해 빌드합니다. Homebrew의 scrcpy 5.1 서버 바이너리를 사용하며, 빌드에서 소스와 서버의 SHA-256을 확인합니다. 앱과 엔진은 임시 서명됩니다. DMG에는 앱, 패치한 엔진, 서버가 포함되고 FFmpeg·SDL3·libusb는 Homebrew에서 불러옵니다.
-
-```sh
-scripts/build-dmg.sh
-```
-
-README 이미지는 Android 연결 없이 `scripts/render-readme.sh`로 다시 만들 수 있습니다.
-
-앱별 동작은 `App/Session.swift`의 `AppProfile`에 추가할 수 있습니다. scrcpy 관련 라이선스는 [Engine/LICENSE-scrcpy](Engine/LICENSE-scrcpy)를 참고하세요.
-
-## 기존 `flip` 명령어
-
-macOS에서 scrcpy와 Android 무선 디버깅을 이용해 지정한 휴대전화 화면을 표시합니다. 등록한 블루투스 기기가 연결된 경우에만 실행합니다.
-
-## 준비
-
-- scrcpy와 Android platform-tools(adb)를 설치합니다.
-- 안드로이드에서 개발자 옵션과 무선 디버깅을 활성화하고 맥과 페어링합니다. 회사 네트워크 사용 정책을 확인하세요.
-- 환경변수 `PHONE_SERIAL`과 `BT_ADDRESS`에 각각 기기 일련번호와 블루투스 주소를 설정합니다. 이 값은 저장소에 올리지 마세요.
-- 블루투스 연결 확인은 실행 조건일 뿐, 보안 인증을 대체하지 않습니다.
-
-```sh
-export PHONE_SERIAL='기기_일련번호'
-export BT_ADDRESS='블루투스_주소'
-./flip
-```
-
-화면은 Wi-Fi로 전송됩니다. 폰 화면을 끈 상태로 미러링하며, 잠금 화면은 보호되어 표시되지 않을 수 있습니다. 기본 창 위치는 2560×1440 화면을 기준으로 정해져 있습니다. 키보드나 마우스의 사용자 지정은 별도의 Karabiner-Elements 설정이 필요합니다.
-
-## 아이콘 출처
-
-- [카카오톡 로고](https://commons.wikimedia.org/wiki/File:KakaoTalk_logo.svg) · Kakao Corp.
-- [인스타그램 로고](https://commons.wikimedia.org/wiki/File:Instagram_logo_2022.svg) · Instagram
