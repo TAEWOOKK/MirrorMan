@@ -112,11 +112,20 @@ struct Dashboard: View {
                 hint("폰의 개발자 옵션 → 무선 디버깅 → 페어링 코드로 기기 페어링에 표시되는 주소와 코드를 사용하세요.")
             }
             Section("Wi-Fi 연결") {
+                if !mirror.discoveredEndpoints.isEmpty {
+                    Picker("검색된 연결 주소", selection: Binding(
+                        get: { mirror.discoveredEndpoints.contains(form.address) ? form.address : "" },
+                        set: { form.address = $0 }
+                    )) {
+                        Text("폰과 일치하는 주소 선택").tag("")
+                        ForEach(mirror.discoveredEndpoints, id: \.self) { Text($0).tag($0) }
+                    }
+                }
                 TextField("연결 주소", text: $form.address, prompt: Text("192.168.0.10:41001"))
                 Button("Wi-Fi로 연결") {
                     Task { await mirror.wireless(form.address.trimmingCharacters(in: .whitespaces)) }
                 }.disabled(form.address.isEmpty)
-                hint("무선 디버깅 첫 화면의 주소를 사용하세요. 이미 목록에 보이는 기기는 바로 선택할 수 있어요.")
+                hint("블루투스나 테더링 연결 뒤에도 폰의 무선 디버깅이 켜져 있어야 해요. 연결 포트가 바뀌면 새 주소를 입력하세요.")
             }
         }
         .formStyle(.grouped)

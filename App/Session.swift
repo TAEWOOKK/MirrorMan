@@ -60,6 +60,15 @@ enum Bridge {
         }.value
     }
 
+    static func wirelessEndpoints(_ output: String) -> [String] {
+        let endpoints = output.split(separator: "\n").compactMap { line -> String? in
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count == 3, fields[1] == "_adb-tls-connect._tcp" else { return nil }
+            return String(fields[2])
+        }
+        return Array(Set(endpoints)).sorted()
+    }
+
     static func devices(_ output: String) -> [AndroidDevice] {
         output.split(separator: "\n").compactMap { line in
             let fields = line.split(whereSeparator: \.isWhitespace)
@@ -75,6 +84,7 @@ enum Bridge {
 final class MirrorSession: ObservableObject {
     @Published var devices: [AndroidDevice] = []
     @Published var selected = ""
+    @Published var discoveredEndpoints: [String] = []
     @Published var status = "연결할 휴대전화를 선택하세요."
     @Published var busy = false
     @Published var running = false
@@ -94,11 +104,17 @@ final class MirrorSession: ObservableObject {
             return
         }
         devices = Bridge.devices(await Bridge.run(adb, ["devices", "-l"]))
+        let services = await Bridge.run(adb, ["mdns", "services"])
+        discoveredEndpoints = Bridge.wirelessEndpoints(services).filter {
+            Self.validEndpoint($0) && !devices.map(\.id).contains($0)
+        }
         // Never silently switch to a different Android device.
         if selected.isEmpty && devices.count == 1 { selected = devices[0].id }
         if report {
             status = devices.isEmpty
-                ? "연결된 기기가 없어요. USB 디버깅을 허용하거나 Wi-Fi로 페어링하세요."
+                ? (discoveredEndpoints.isEmpty
+                    ? "ADB 기기를 찾지 못했어요. 폰의 무선 디버깅 첫 화면에 표시된 연결 주소를 입력하세요."
+                    : "무선 디버깅이 검색됐어요. 폰에 표시된 주소와 일치하는 항목을 선택하세요.")
                 : "연결할 휴대전화를 선택하세요."
         }
     }
@@ -134,9 +150,15 @@ final class MirrorSession: ObservableObject {
                 selected = address
                 status = "Wi-Fi 연결 완료. 미러링을 시작할 수 있어요."
             } else {
-                status = "Wi-Fi 연결 실패. 폰의 주소와 네트워크를 확인하세요."
-                if result.contains("failed to authenticate") {
+                let reason = result.lowercased()
+                if reason.contains("authenticate") || reason.contains("unauthorized") {
                     status = "이 맥과 폰을 먼저 페어링하세요."
+                } else if reason.contains("refused") {
+                    status = "폰이 이 포트에서 응답하지 않아요. 무선 디버깅 첫 화면의 현재 포트를 확인하세요."
+                } else if reason.contains("timed out") || reason.contains("no route") {
+                    status = "폰에 도달하지 못했어요. 같은 Wi-Fi인지, 기기끼리 통신할 수 있는지 확인하세요."
+                } else {
+                    status = "Wi-Fi 연결 실패. 폰의 무선 디버깅과 현재 연결 주소를 확인하세요."
                 }
             }
         }
@@ -153,8 +175,11 @@ final class MirrorSession: ObservableObject {
         if !bt.isEmpty {
             let info = await Bridge.run(URL(fileURLWithPath: "/usr/sbin/system_profiler"), ["SPBluetoothDataType"])
             guard bt.range(of: "^([0-9A-F]{2}:){5}[0-9A-F]{2}$", options: .regularExpression) != nil,
-                  info.components(separatedBy: "Connected:").dropFirst().first?
-                    .components(separatedBy: "Not ").first?.contains(bt) == true else {
+                  let connected = info.components(separatedBy: "\n      Connected:\n").dropFirst().first,
+                  connected.components(separatedBy: "\n      Not Connected:").first?
+                    .split(separator: "\n").contains(where: {
+                        $0.trimmingCharacters(in: .whitespaces).uppercased() == "ADDRESS: \(bt)"
+                    }) == true else {
                 status = "등록한 블루투스 기기가 연결되어 있는지 확인하세요."
                 return
             }
