@@ -29,7 +29,7 @@
  #include <string.h>
  #include <SDL3/SDL.h>
  
-@@ -274,6 +279,338 @@
+@@ -274,8 +279,329 @@
      compute_content_rect(window_size, screen->content_size,
                           screen->is_icon_active, screen->render_fit,
                           &screen->rect);
@@ -98,8 +98,8 @@
 +    screen->sideflip_pointer = (SDL_FPoint) {0};
 +    SDL_memset(screen->sideflip_points, 0, sizeof(screen->sideflip_points));
 +    screen->sideflip_point_count = 0;
-+}
-+
+ }
+ 
 +static bool
 +sideflip_guide_selected(const struct sc_screen *screen, int index) {
 +    for (uint8_t i = 0; i < screen->sideflip_point_count; ++i) {
@@ -351,24 +351,15 @@
 +                                      -1, volume > 0, density);
 +        sideflip_render_volume_button(renderer, sideflip_volume_button(handle, 1),
 +                                      1, volume < 100, density);
-+        const float width = rect.w * .6f;
-+        const float left = mid_x - width / 2;
-+        const float bottom = rect.y + rect.h - 3.5f * density;
-+        SDL_FRect track = {left, bottom, width, 2 * density};
-+        SDL_SetRenderDrawColor(renderer, 118, 118, 118, 255);
-+        SDL_RenderFillRect(renderer, &track);
-+        if (volume > 0) {
-+            track.w *= volume / 100.f;
-+            SDL_SetRenderDrawColor(renderer, 76, 156, 255, 255);
-+            SDL_RenderFillRect(renderer, &track);
-+        }
 +    }
 +    SDL_SetRenderDrawColor(renderer, r, g, b, a);
 +    SDL_SetRenderDrawBlendMode(renderer, previous_blend);
- }
- 
++}
++
  // render the texture to the renderer
-@@ -351,6 +688,13 @@
+ //
+ // Set the update_content_rect flag if the window or content size may have
+@@ -351,6 +677,13 @@
      }
  
  end:
@@ -382,7 +373,7 @@
      sc_sdl_render_present(renderer);
  }
  
-@@ -527,9 +871,31 @@
+@@ -527,9 +860,31 @@
      return SC_SINK_OK;
  }
  
@@ -414,7 +405,7 @@
      screen->controller = params->controller;
  
      screen->resize_pending = false;
-@@ -626,6 +992,14 @@
+@@ -626,6 +981,14 @@
          goto error_destroy_fps_counter;
      }
  
@@ -429,7 +420,7 @@
      // The window has been created with a size in logical units
      struct sc_size size = {
          .width = width,
-@@ -859,6 +1233,9 @@
+@@ -859,6 +1222,9 @@
  
  void
  sc_screen_destroy(struct sc_screen *screen) {
@@ -439,7 +430,7 @@
  #ifndef NDEBUG
      assert(!screen->open);
  #endif
-@@ -1217,11 +1594,184 @@
+@@ -1217,11 +1583,184 @@
  
      bool ok = sc_push_event(SC_EVENT_DISCONNECTED_TIMEOUT);
      (void) ok; // ignore failure
@@ -478,8 +469,8 @@
 +            && !SDL_SetWindowOpacity(window, opacity)) {
 +        LOGW("Sideflip opacity: %s", SDL_GetError());
 +    }
-+}
-+
+ }
+ 
 +static void
 +sideflip_update_display_power(struct sc_screen *screen) {
 +    const char *path = getenv("SIDEFLIP_POWER_FILE");
@@ -572,8 +563,8 @@
 +        }
 +    }
 +    return false;
- }
- 
++}
++
  bool
  sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
 +    bool redraw = false;
@@ -624,7 +615,7 @@
          case SC_EVENT_OPEN_WINDOW: {
              struct sc_size *size = event->user.data1;
              assert(size);
-@@ -1230,7 +1780,14 @@
+@@ -1230,7 +1769,14 @@
              free(size);
              screen->content_size = get_oriented_size(screen->frame_size,
                                                       screen->orientation);
@@ -639,7 +630,7 @@
  
              if (sc_screen_is_relative_mode(screen)) {
                  // Capture mouse on start
-@@ -1248,6 +1805,14 @@
+@@ -1248,6 +1794,14 @@
              }
              return true;
          }
@@ -654,7 +645,7 @@
          case SDL_EVENT_WINDOW_EXPOSED:
              sc_screen_render(screen, true);
              return true;
-@@ -1277,6 +1842,7 @@
+@@ -1277,6 +1831,7 @@
              }
              return true;
          case SC_EVENT_DEVICE_DISCONNECTED:
