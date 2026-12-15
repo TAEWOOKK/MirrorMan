@@ -391,7 +391,7 @@ struct Dashboard: View {
                     Text("왼쪽 아래").tag("bottom")
                     Text("자동").tag("auto")
                 }
-                hint("미러링 창 위쪽 가운데의 손잡이를 드래그해 창을 옮길 수 있어요. Mac에서 소리를 재생 중이면 양옆에서 음량을 조절할 수 있어요.")
+                hint("미러링 창 위쪽 가운데의 손잡이를 드래그해 창을 옮길 수 있어요. 양옆의 − / + 버튼으로 휴대전화 음량을 조절할 수 있어요.")
                 Slider(value: $opacity, in: 0.35...1, step: 0.05) {
                     Text("불투명도 · \(Int((opacity * 100).rounded()))%")
                 }
