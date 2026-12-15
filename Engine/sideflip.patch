@@ -17,9 +17,11 @@
  
 --- a/app/src/screen.c
 +++ b/app/src/screen.c
-@@ -1,6 +1,9 @@
+@@ -1,6 +1,11 @@
  #include "screen.h"
  
++#include "audio_player.h"
++
  #include <assert.h>
 +#include <math.h>
 +#include <stdio.h>
@@ -27,10 +29,12 @@
  #include <string.h>
  #include <SDL3/SDL.h>
  
-@@ -276,6 +279,291 @@
+@@ -274,6 +279,338 @@
+     compute_content_rect(window_size, screen->content_size,
+                          screen->is_icon_active, screen->render_fit,
                           &screen->rect);
- }
- 
++}
++
 +static void
 +sideflip_dot(SDL_Renderer *renderer, float x, float y, float radius,
 +             SDL_FColor color) {
@@ -282,10 +286,39 @@
 +    return (SDL_FRect) { (size.width - width) / 2, 7.f, width, 16.f };
 +}
 +
++static SDL_FRect
++sideflip_volume_button(SDL_FRect handle, int direction) {
++    const float width = handle.h + 6.f;
++    const float gap = 4.f;
++    const float x = direction < 0 ? handle.x - gap - width
++                                  : handle.x + handle.w + gap;
++    return (SDL_FRect) {x, handle.y - 3.f, width, width};
++}
++
++static void
++sideflip_render_volume_button(SDL_Renderer *renderer, SDL_FRect rect,
++                              int direction, bool enabled, float density) {
++    const float x = (rect.x + rect.w / 2) * density;
++    const float y = (rect.y + rect.h / 2) * density;
++    SDL_FColor background = {.r = .09f, .g = .09f, .b = .09f, .a = 1};
++    sideflip_dot(renderer, x, y, rect.w * density / 2, background);
++    const Uint8 ink = enabled ? 245 : 135;
++    SDL_SetRenderDrawColor(renderer, ink, ink, ink, 255);
++    SDL_FRect dash = {x - 4 * density, y - density / 2,
++                      8 * density, density};
++    SDL_RenderFillRect(renderer, &dash);
++    if (direction > 0) {
++        SDL_FRect stem = {x - density / 2, y - 4 * density,
++                          density, 8 * density};
++        SDL_RenderFillRect(renderer, &stem);
++    }
++}
++
 +static void
 +sideflip_render_move_handle(struct sc_screen *screen) {
 +    SDL_Renderer *renderer = screen->renderer;
-+    SDL_FRect rect = sideflip_move_handle(screen->window);
++    SDL_FRect handle = sideflip_move_handle(screen->window);
++    SDL_FRect rect = handle;
 +    float density = sc_sdl_get_window_pixel_density(screen->window);
 +    rect.x *= density;
 +    rect.y *= density;
@@ -312,14 +345,30 @@
 +        sideflip_dot(renderer, x, mid_y - 2.f * density, 1.f * density, dot);
 +        sideflip_dot(renderer, x, mid_y + 2.f * density, 1.f * density, dot);
 +    }
++    if (screen->sideflip_volume_visible) {
++        const int volume = SDL_GetAtomicInt(&screen->sideflip_audio->volume_percent);
++        sideflip_render_volume_button(renderer, sideflip_volume_button(handle, -1),
++                                      -1, volume > 0, density);
++        sideflip_render_volume_button(renderer, sideflip_volume_button(handle, 1),
++                                      1, volume < 100, density);
++        const float width = rect.w * .5f;
++        const float left = mid_x - width / 2;
++        const float bottom = rect.y + rect.h - 3 * density;
++        SDL_FRect track = {left, bottom, width, density};
++        SDL_SetRenderDrawColor(renderer, 92, 92, 92, 255);
++        SDL_RenderFillRect(renderer, &track);
++        if (volume > 0) {
++            track.w *= volume / 100.f;
++            SDL_SetRenderDrawColor(renderer, 245, 243, 238, 255);
++            SDL_RenderFillRect(renderer, &track);
++        }
++    }
 +    SDL_SetRenderDrawColor(renderer, r, g, b, a);
 +    SDL_SetRenderDrawBlendMode(renderer, previous_blend);
-+}
-+
+ }
+ 
  // render the texture to the renderer
- //
- // Set the update_content_rect flag if the window or content size may have
-@@ -351,6 +639,13 @@
+@@ -351,6 +688,13 @@
      }
  
  end:
@@ -333,7 +382,7 @@
      sc_sdl_render_present(renderer);
  }
  
-@@ -527,9 +822,28 @@
+@@ -527,9 +871,31 @@
      return SC_SINK_OK;
  }
  
@@ -352,6 +401,9 @@
                 const struct sc_screen_params *params) {
 +    screen->sideflip_move_enabled = false;
 +    screen->sideflip_move_visible = false;
++    screen->sideflip_audio = params->sideflip_audio;
++    screen->sideflip_volume_visible = false;
++    screen->sideflip_volume_pressed = 0;
 +    screen->sideflip_opacity_timer = 0;
 +    screen->sideflip_power_revision = 0;
 +    screen->sideflip_guide_revision = 0;
@@ -362,22 +414,22 @@
      screen->controller = params->controller;
  
      screen->resize_pending = false;
-@@ -624,6 +938,14 @@
-     if (!screen->window) {
-         LOGE("Could not create window: %s", SDL_GetError());
+@@ -626,6 +992,14 @@
          goto error_destroy_fps_counter;
-+    }
-+
+     }
+ 
 +    if (params->window_borderless && getenv("SIDEFLIP_OPACITY_FILE")) {
 +        screen->sideflip_move_enabled =
 +            SDL_SetWindowHitTest(screen->window, sideflip_window_hit_test, screen);
 +        if (!screen->sideflip_move_enabled) {
 +            LOGW("Could not enable the window move handle: %s", SDL_GetError());
 +        }
-     }
- 
++    }
++
      // The window has been created with a size in logical units
-@@ -859,6 +1181,9 @@
+     struct sc_size size = {
+         .width = width,
+@@ -859,6 +1233,9 @@
  
  void
  sc_screen_destroy(struct sc_screen *screen) {
@@ -387,10 +439,12 @@
  #ifndef NDEBUG
      assert(!screen->open);
  #endif
-@@ -1219,9 +1544,129 @@
-     (void) ok; // ignore failure
- }
+@@ -1217,11 +1594,184 @@
  
+     bool ok = sc_push_event(SC_EVENT_DISCONNECTED_TIMEOUT);
+     (void) ok; // ignore failure
++}
++
 +// SDL window APIs run on the main thread, even when video is paused.
 +static Uint32 SDLCALL
 +sideflip_opacity_tick(void *userdata, SDL_TimerID timer, Uint32 interval) {
@@ -480,15 +534,60 @@
 +    return true;
 +}
 +
++static bool
++sideflip_handle_volume(struct sc_screen *screen, const SDL_Event *event) {
++    if (event->type == SDL_EVENT_MOUSE_MOTION) {
++        return screen->sideflip_volume_pressed != 0;
++    }
++    if ((event->type != SDL_EVENT_MOUSE_BUTTON_DOWN
++            && event->type != SDL_EVENT_MOUSE_BUTTON_UP)
++            || event->button.button != SDL_BUTTON_LEFT) {
++        return false;
++    }
++
++    const SDL_FPoint mouse = {event->button.x, event->button.y};
++    const SDL_FRect handle = sideflip_move_handle(screen->window);
++    int pressed = screen->sideflip_volume_pressed;
++    screen->sideflip_volume_pressed = 0;
++    if (event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
++        if (!pressed) {
++            return false;
++        }
++        const SDL_FRect rect = sideflip_volume_button(handle, pressed);
++        if (screen->sideflip_volume_visible && SDL_PointInRectFloat(&mouse, &rect)) {
++            SDL_AtomicInt *volume = &screen->sideflip_audio->volume_percent;
++            SDL_SetAtomicInt(volume, SDL_clamp(SDL_GetAtomicInt(volume)
++                                             + pressed * 10, 0, 100));
++        }
++        return true;
++    }
++
++    if (screen->sideflip_volume_visible) {
++        for (int direction = -1; direction <= 1; direction += 2) {
++            const SDL_FRect rect = sideflip_volume_button(handle, direction);
++            if (SDL_PointInRectFloat(&mouse, &rect)) {
++                screen->sideflip_volume_pressed = direction;
++                return true;
++            }
++        }
++    }
++    return false;
+ }
+ 
  bool
  sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
-+    bool redraw = sideflip_guide_track(screen, event);
++    bool redraw = false;
 +    if (screen->sideflip_move_enabled && screen->window_shown) {
 +        SDL_FPoint mouse;
 +        SDL_GetMouseState(&mouse.x, &mouse.y);
-+        SDL_FRect hover = sideflip_move_handle(screen->window);
-+        hover.x -= 9.f;
-+        hover.w += 18.f;
++        SDL_FRect handle = sideflip_move_handle(screen->window);
++        const bool audio_ready = handle.x >= handle.h + 10.f
++            && screen->sideflip_audio
++            && SDL_GetAtomicInt(&screen->sideflip_audio->playing);
++        SDL_FRect hover = handle;
++        const float margin = audio_ready ? handle.h + 15.f : 9.f;
++        hover.x -= margin;
++        hover.w += 2 * margin;
 +        hover.h += 7.f;
 +        hover.h += hover.y;
 +        hover.y = 0.f;
@@ -497,13 +596,21 @@
 +            && !(SDL_GetWindowFlags(screen->window) & SDL_WINDOW_FULLSCREEN)
 +            && event->type != SDL_EVENT_WINDOW_MOUSE_LEAVE
 +            && SDL_PointInRectFloat(&mouse, &hover);
-+        if (show_move != screen->sideflip_move_visible) {
-+            screen->sideflip_move_visible = show_move;
-+            redraw = true;
-+        }
++        const bool show_volume = show_move && audio_ready;
++        redraw = show_move != screen->sideflip_move_visible
++              || show_volume != screen->sideflip_volume_visible;
++        screen->sideflip_move_visible = show_move;
++        screen->sideflip_volume_visible = show_volume;
 +    }
-+    if (redraw) {
++    const bool volume_event = sideflip_handle_volume(screen, event);
++    if (!volume_event && sideflip_guide_track(screen, event)) {
++        redraw = true;
++    }
++    if (redraw || (volume_event && event->type == SDL_EVENT_MOUSE_BUTTON_UP)) {
 +        sc_screen_render(screen, false);
++    }
++    if (volume_event) {
++        return true;
 +    }
      switch (event->type) {
 +        case SC_EVENT_SIDEFLIP_OPACITY:
@@ -517,7 +624,7 @@
          case SC_EVENT_OPEN_WINDOW: {
              struct sc_size *size = event->user.data1;
              assert(size);
-@@ -1230,7 +1675,14 @@
+@@ -1230,7 +1780,14 @@
              free(size);
              screen->content_size = get_oriented_size(screen->frame_size,
                                                       screen->orientation);
@@ -532,7 +639,7 @@
  
              if (sc_screen_is_relative_mode(screen)) {
                  // Capture mouse on start
-@@ -1248,6 +1700,14 @@
+@@ -1248,6 +1805,14 @@
              }
              return true;
          }
@@ -547,7 +654,7 @@
          case SDL_EVENT_WINDOW_EXPOSED:
              sc_screen_render(screen, true);
              return true;
-@@ -1277,6 +1737,7 @@
+@@ -1277,6 +1842,7 @@
              }
              return true;
          case SC_EVENT_DEVICE_DISCONNECTED:
@@ -557,13 +664,19 @@
              if (!screen->window_shown) {
 --- a/app/src/screen.h
 +++ b/app/src/screen.h
-@@ -29,6 +29,21 @@
+@@ -28,7 +28,27 @@
+ # define SC_DISPLAY_FORCE_OPENGL_CORE_PROFILE
  #endif
  
++struct sc_audio_player;
++
  struct sc_screen {
 +    SDL_TimerID sideflip_opacity_timer;
 +    bool sideflip_move_enabled;
 +    bool sideflip_move_visible;
++    struct sc_audio_player *sideflip_audio;
++    bool sideflip_volume_visible;
++    int sideflip_volume_pressed;
 +    unsigned long sideflip_power_revision;
 +    unsigned long sideflip_guide_revision;
 +    bool sideflip_guide_visible;
@@ -579,6 +692,14 @@
      struct sc_frame_sink frame_sink; // frame sink trait
  
  #ifndef NDEBUG
+@@ -114,6 +134,7 @@
+ };
+ 
+ struct sc_screen_params {
++    struct sc_audio_player *sideflip_audio;
+     bool video;
+     bool camera;
+     bool flex_display;
 --- a/app/src/events.h
 +++ b/app/src/events.h
 @@ -11,6 +11,7 @@
@@ -1268,3 +1389,99 @@
  };
  
  bool
+--- a/app/src/scrcpy.c
++++ b/app/src/scrcpy.c
+@@ -792,9 +792,15 @@
+ 
+     // There is a controller if and only if control is enabled
+     assert(options->control == !!controller);
++
++    if (options->audio_playback) {
++        sc_audio_player_init(&s->audio_player, options->audio_buffer,
++                             options->audio_output_buffer);
++    }
+ 
+     if (options->window) {
+         struct sc_screen_params screen_params = {
++            .sideflip_audio = options->audio_playback ? &s->audio_player : NULL,
+             .video = options->video_playback,
+             .camera = options->video_source == SC_VIDEO_SOURCE_CAMERA,
+             .flex_display = options->flex_display,
+@@ -907,8 +913,6 @@
+     }
+ 
+     if (options->audio_playback) {
+-        sc_audio_player_init(&s->audio_player, options->audio_buffer,
+-                             options->audio_output_buffer);
+         sc_frame_source_add_sink(&s->audio_decoder.frame_source,
+                                  &s->audio_player.frame_sink);
+     }
+--- a/app/src/audio_player.c
++++ b/app/src/audio_player.c
+@@ -16,6 +16,8 @@
+ 
+     struct sc_audio_player *ap = userdata;
+ 
++    const int volume = SDL_GetAtomicInt(&ap->volume_percent);
++    const float gain = volume / 100.f;
+     size_t len = additional_amount;
+     assert(len % ap->audioreg.sample_size == 0);
+ 
+@@ -27,6 +29,13 @@
+         sc_audio_regulator_pull(&ap->audioreg, ap->aout_buffer,
+                                 out_samples);
+ 
++        if (volume != 100) {
++            float *samples = (float *) ap->aout_buffer;
++            for (size_t i = 0; i < chunk_size / sizeof(*samples); ++i) {
++                samples[i] *= gain;
++            }
++        }
++
+         assert(chunk_size <= len);
+         len -= chunk_size;
+         bool ok =
+@@ -125,6 +134,7 @@
+         return false;
+     }
+ 
++    SDL_SetAtomicInt(&ap->playing, 1);
+     return true;
+ }
+ 
+@@ -134,6 +144,7 @@
+ 
+     assert(ap->stream);
+     assert(ap->device);
++    SDL_SetAtomicInt(&ap->playing, 0);
+     SDL_PauseAudioDevice(ap->device);
+ 
+     // ap->device is owned by ap->stream
+@@ -147,6 +158,8 @@
+ void
+ sc_audio_player_init(struct sc_audio_player *ap, sc_tick target_buffering,
+                      sc_tick output_buffer_duration) {
++    SDL_SetAtomicInt(&ap->volume_percent, 100);
++    SDL_SetAtomicInt(&ap->playing, 0);
+     ap->target_buffering_delay = target_buffering;
+     ap->output_buffer_duration = output_buffer_duration;
+ 
+--- a/app/src/audio_player.h
++++ b/app/src/audio_player.h
+@@ -3,6 +3,7 @@
+ 
+ #include "common.h"
+ 
++#include <SDL3/SDL_atomic.h>
+ #include <SDL3/SDL_audio.h>
+ 
+ #include "audio_regulator.h"
+@@ -25,6 +26,8 @@
+     uint8_t *aout_buffer;
+     size_t aout_buffer_size;
+ 
++    SDL_AtomicInt volume_percent;
++    SDL_AtomicInt playing;
+     SDL_AudioStream *stream;
+     SDL_AudioDeviceID device; // owned by the audio stream
+     struct sc_audio_regulator audioreg;
