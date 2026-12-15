@@ -92,10 +92,15 @@ struct Dashboard: View {
     private var connection: some View {
         Form {
             Section("연결된 기기") {
-                Picker("휴대전화", selection: $mirror.selected) {
-                    Text("선택하세요").tag("")
-                    ForEach(mirror.devices) { item in
-                        Text("\(item.name) · \(item.wireless ? "Wi-Fi" : "USB") · \(item.id)").tag(item.id)
+                if mirror.devices.count == 1, let phone = mirror.devices.first,
+                   phone.id == mirror.selected {
+                    LabeledContent("휴대전화", value: phone.modelName)
+                } else {
+                    Picker("휴대전화", selection: $mirror.selected) {
+                        Text("선택하세요").tag("")
+                        ForEach(mirror.devices) { item in
+                            Text(item.modelName).tag(item.id)
+                        }
                     }
                 }
                 HStack {

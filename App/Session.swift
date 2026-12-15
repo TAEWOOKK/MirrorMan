@@ -4,6 +4,13 @@ import SwiftUI
 struct AndroidDevice: Identifiable, Sendable {
     let id: String
     let name: String
+    var serial: String? = nil
+
+    var modelName: String {
+        let model = name.replacingOccurrences(of: "_", with: "-")
+        return model.hasPrefix("SM-F766") ? "Galaxy Z Flip7" : model
+    }
+
     var wireless: Bool { id.contains(":") || id.hasSuffix("._adb-tls-connect._tcp") }
 }
 
@@ -96,6 +103,40 @@ enum Bridge {
         }
     }
 
+    static func physicalDevices(_ transports: [AndroidDevice], adb: URL,
+                                preferred: String) async -> [AndroidDevice] {
+        let identified = await withTaskGroup(of: (Int, AndroidDevice).self) { group in
+            for (index, transport) in transports.enumerated() {
+                group.addTask {
+                    var device = transport
+                    let serial = await run(adb, ["-s", device.id, "shell", "getprop", "ro.serialno"], timeout: 3)
+                    if serial.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil {
+                        device.serial = serial
+                    }
+                    return (index, device)
+                }
+            }
+            var results: [(Int, AndroidDevice)] = []
+            for await result in group { results.append(result) }
+            return results.sorted { $0.0 < $1.0 }.map { $0.1 }
+        }
+        var indices: [String: Int] = [:]
+        var result: [AndroidDevice] = []
+        for device in identified {
+            guard let serial = device.serial else {
+                result.append(device)
+                continue
+            }
+            if let index = indices[serial] {
+                if device.id == preferred { result[index] = device }
+            } else {
+                indices[serial] = result.count
+                result.append(device)
+            }
+        }
+        return result
+    }
+
     static func devices(_ output: String) -> [AndroidDevice] {
         output.split(separator: "\n").compactMap { line in
             let fields = line.split(whereSeparator: \.isWhitespace)
@@ -126,27 +167,29 @@ final class MirrorSession: ObservableObject {
     private var lastOutput = ""
     private var opacityFile: URL?
 
-    func refresh(report: Bool = true) async {
+    func refresh(report: Bool = true, preferred: String? = nil) async {
         guard let adb = Bridge.adb else {
             status = "ADB를 찾지 못했어요. Android Platform Tools를 설치하세요."
             return
         }
-        devices = Bridge.devices(await Bridge.run(adb, ["devices", "-l"]))
+        let transports = Bridge.devices(await Bridge.run(adb, ["devices", "-l"]))
+        let lastDevice = UserDefaults.standard.string(forKey: "lastMirrorDevice")
+        let preferredTransport = preferred ?? (selected.isEmpty ? lastDevice ?? "" : selected)
+        devices = await Bridge.physicalDevices(transports, adb: adb, preferred: preferredTransport)
         let services = await Bridge.run(adb, ["mdns", "services"])
         var endpoints = Bridge.wirelessEndpoints(services)
         if endpoints.isEmpty && !devices.contains(where: \.wireless) {
             endpoints = await Bridge.bonjourEndpoints()
         }
         discoveredEndpoints = endpoints.filter {
-            Self.validEndpoint($0) && !devices.map(\.id).contains($0)
+            Self.validEndpoint($0) && !transports.map(\.id).contains($0)
         }
         if !devices.contains(where: { $0.id == selected }) {
             let prefs = UserDefaults.standard
-            let lastDevice = prefs.string(forKey: "lastMirrorDevice")
             let lastSerial = prefs.string(forKey: "lastMirrorSerial")
             let known = devices.first { item in
                 item.id == lastDevice || lastSerial.map { serial in
-                    item.id == serial || item.id.hasPrefix("adb-\(serial)-")
+                    item.serial == serial || item.id == serial || item.id.hasPrefix("adb-\(serial)-")
                 } == true
             }
             selected = known?.id ?? (lastDevice == nil && devices.count == 1 ? devices[0].id : "")
@@ -200,7 +243,7 @@ final class MirrorSession: ObservableObject {
                 : "페어링에 실패했어요. 코드 화면을 열어둔 상태에서 다시 시도하세요."
         } else {
             let result = await Bridge.run(adb, ["connect", address])
-            await refresh(report: false)
+            await refresh(report: false, preferred: address)
             if devices.contains(where: { $0.id == address }) {
                 selected = address
                 status = "Wi-Fi 연결 완료. 미러링을 시작할 수 있어요."
