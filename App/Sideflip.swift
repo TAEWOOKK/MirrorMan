@@ -391,7 +391,7 @@ struct Dashboard: View {
                     Text("왼쪽 아래").tag("bottom")
                     Text("자동").tag("auto")
                 }
-                hint("미러링 창 위쪽 가운데에 마우스를 올리면 창을 옮길 손잡이가 나타나요.")
+                hint("미러링 창 위쪽 가운데의 손잡이를 드래그해 창을 옮길 수 있어요. Mac에서 소리를 재생 중이면 양옆에서 음량을 조절할 수 있어요.")
                 Slider(value: $opacity, in: 0.35...1, step: 0.05) {
                     Text("불투명도 · \(Int((opacity * 100).rounded()))%")
                 }
@@ -414,7 +414,8 @@ struct Dashboard: View {
                     }
                 }
                 Toggle("휴대전화 소리를 Mac에서 재생", isOn: $audio)
-                hint("자동은 USB에서 균형, Wi-Fi에서 절약을 사용해요. 영상 품질과 소리는 다음 미러링부터 적용돼요.")
+                hint("끄면 휴대전화나 휴대전화에 연결된 이어폰에서 재생돼요. Android 13 이상에서는 켜도 휴대전화의 오디오 출력이 유지돼요.")
+                hint("자동은 USB에서 균형, Wi-Fi에서 절약을 사용해요. 영상 품질과 소리 설정은 다음 미러링부터 적용돼요.")
             }
         }.formStyle(.grouped)
     }

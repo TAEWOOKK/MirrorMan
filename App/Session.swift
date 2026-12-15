@@ -440,7 +440,16 @@ final class MirrorSession: ObservableObject {
             args += ["--window-x=\(Int(usable.minX) + 12)", "--window-y=\(Int(y))"]
         }
         args += quality.arguments(wireless: phone.wireless)
-        if !audio { args.append("--no-audio") }
+        if audio {
+            let sdk = await Bridge.run(adb, ["-s", target, "shell", "getprop", "ro.build.version.sdk"],
+                                       timeout: 2)
+            if let version = Int(sdk.trimmingCharacters(in: .whitespacesAndNewlines)), version >= 33 {
+                // Playback duplication keeps Android's current output (including earbuds) active.
+                args.append("--audio-dup")
+            }
+        } else {
+            args.append("--no-audio")
+        }
         initialScreenOff = screenOff
         if screenOff {
             // scrcpy's cleanup normally restores the physical display to ON when the session ends.
