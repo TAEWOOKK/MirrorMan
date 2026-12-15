@@ -53,7 +53,7 @@ struct Dashboard: View {
                 } else {
                     Button("미러링 시작", action: start)
                         .buttonStyle(.borderedProminent)
-                        .disabled(mirror.busy || !mirror.devices.contains { $0.id == mirror.selected })
+                        .disabled(mirror.busy || (!hasSelectedDevice && quickAddress == nil))
                 }
             }
             .padding(.horizontal, 24).padding(.vertical, 16)
@@ -85,6 +85,7 @@ struct Dashboard: View {
             mirror.foregroundProtection = kakaoAway
             await mirror.refresh()
         }
+        .onChange(of: opacity) { _, value in mirror.setOpacity(value) }
         .onChange(of: kakaoAway) { _, value in mirror.foregroundProtection = value }
     }
 
@@ -97,7 +98,13 @@ struct Dashboard: View {
                         Text("\(item.name) · \(item.wireless ? "Wi-Fi" : "USB") · \(item.id)").tag(item.id)
                     }
                 }
-                Button("기기 새로고침") { Task { await mirror.refresh() } }
+                HStack {
+                    Button("기기 새로고침") { Task { await mirror.refresh() } }
+                    if mirror.devices.isEmpty {
+                        Button("연결 복구") { Task { await mirror.repairConnection() } }
+                            .help("연결된 기기가 없을 때 ADB를 다시 시작하고 기기를 검색합니다.")
+                    }
+                }
                 TextField("블루투스 주소 (선택)", text: $bluetooth, prompt: Text("00:11:22:33:44:55"))
                 hint("주소를 지정하면 해당 블루투스 기기가 연결된 상태에서만 미러링을 시작해요.")
             }
@@ -145,7 +152,7 @@ struct Dashboard: View {
                 }
                 Toggle("항상 위에 표시", isOn: $top)
                 Toggle("휴대전화 화면 끄기", isOn: $screenOff)
-                hint("창 설정은 다음 미러링부터 적용돼요. 패턴과 비밀번호는 휴대전화에서 직접 입력하세요.")
+                hint("불투명도는 즉시 적용돼요. 크기와 위치는 다음 미러링부터 적용됩니다.")
             }
         }.formStyle(.grouped)
     }
@@ -179,8 +186,25 @@ struct Dashboard: View {
         Text(text).font(.callout).foregroundStyle(.secondary)
     }
 
+    private var hasSelectedDevice: Bool {
+        mirror.devices.contains { $0.id == mirror.selected }
+    }
+
+    private var quickAddress: String? {
+        let manuallyEntered = form.address.trimmingCharacters(in: .whitespaces)
+        if MirrorSession.validEndpoint(manuallyEntered) { return manuallyEntered }
+        if mirror.devices.isEmpty && mirror.discoveredEndpoints.count == 1 {
+            return mirror.discoveredEndpoints[0]
+        }
+        return nil
+    }
+
     private func start() {
         Task {
+            if !hasSelectedDevice, let address = quickAddress {
+                await mirror.wireless(address)
+                guard mirror.selected == address, hasSelectedDevice else { return }
+            }
             await mirror.start(width: Int(width), placement: placement, opacity: opacity,
                                screenOff: screenOff, top: top, mouseBack: mouseBack,
                                command: command, hangul: hangul, escape: escape, bluetooth: bluetooth)

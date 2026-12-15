@@ -32,7 +32,7 @@ enum Bridge {
             .map { URL(fileURLWithPath: $0) }
     }
 
-    static func run(_ url: URL, _ args: [String], input: String? = nil) async -> String {
+    static func run(_ url: URL, _ args: [String], input: String? = nil, timeout: Double = 10) async -> String {
         await Task.detached {
             let process = Process()
             let output = Pipe()
@@ -48,7 +48,7 @@ enum Bridge {
                     try stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
                 }
                 try stdin.fileHandleForWriting.close()
-                DispatchQueue.global().asyncAfter(deadline: .now() + 10) {
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
                     if process.isRunning { process.terminate() }
                 }
                 let data = output.fileHandleForReading.readDataToEndOfFile()
@@ -67,6 +67,33 @@ enum Bridge {
             return String(fields[2])
         }
         return Array(Set(endpoints)).sorted()
+    }
+
+    static func bonjourEndpoints() async -> [String] {
+        let dns = URL(fileURLWithPath: "/usr/bin/dns-sd")
+        let records = await run(dns, ["-Z", "_adb-tls-connect._tcp", "local."], timeout: 1.5)
+        let services = records.split(separator: "\n").compactMap { line -> (String, Int)? in
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count >= 6, fields[0].hasSuffix("._adb-tls-connect._tcp"),
+                  fields[1] == "SRV", let port = Int(fields[4]), (1...65535).contains(port),
+                  fields[5].hasSuffix(".local.") else { return nil }
+            return (String(fields[5]), port)
+        }
+        return await withTaskGroup(of: [String].self, returning: [String].self) { group in
+            for (host, port) in services {
+                group.addTask {
+                    let output = await run(dns, ["-G", "v4", host], timeout: 1.5)
+                    return output.split(separator: "\n").compactMap { line in
+                        let fields = line.split(whereSeparator: \.isWhitespace)
+                        guard fields.count >= 7, fields[1] == "Add", fields[4] == host else { return nil }
+                        return "\(fields[5]):\(port)"
+                    }
+                }
+            }
+            var addresses = Set<String>()
+            for await result in group { addresses.formUnion(result) }
+            return addresses.sorted()
+        }
     }
 
     static func devices(_ output: String) -> [AndroidDevice] {
@@ -97,6 +124,7 @@ final class MirrorSession: ObservableObject {
     private var blurTask: Task<Void, Never>?
     private var pendingOutput = Data()
     private var lastOutput = ""
+    private var opacityFile: URL?
 
     func refresh(report: Bool = true) async {
         guard let adb = Bridge.adb else {
@@ -105,11 +133,24 @@ final class MirrorSession: ObservableObject {
         }
         devices = Bridge.devices(await Bridge.run(adb, ["devices", "-l"]))
         let services = await Bridge.run(adb, ["mdns", "services"])
-        discoveredEndpoints = Bridge.wirelessEndpoints(services).filter {
+        var endpoints = Bridge.wirelessEndpoints(services)
+        if endpoints.isEmpty && !devices.contains(where: \.wireless) {
+            endpoints = await Bridge.bonjourEndpoints()
+        }
+        discoveredEndpoints = endpoints.filter {
             Self.validEndpoint($0) && !devices.map(\.id).contains($0)
         }
-        // Never silently switch to a different Android device.
-        if selected.isEmpty && devices.count == 1 { selected = devices[0].id }
+        if !devices.contains(where: { $0.id == selected }) {
+            let prefs = UserDefaults.standard
+            let lastDevice = prefs.string(forKey: "lastMirrorDevice")
+            let lastSerial = prefs.string(forKey: "lastMirrorSerial")
+            let known = devices.first { item in
+                item.id == lastDevice || lastSerial.map { serial in
+                    item.id == serial || item.id.hasPrefix("adb-\(serial)-")
+                } == true
+            }
+            selected = known?.id ?? (lastDevice == nil && devices.count == 1 ? devices[0].id : "")
+        }
         if report {
             status = devices.isEmpty
                 ? (discoveredEndpoints.isEmpty
@@ -117,6 +158,20 @@ final class MirrorSession: ObservableObject {
                     : "무선 디버깅이 검색됐어요. 폰에 표시된 주소와 일치하는 항목을 선택하세요.")
                 : "연결할 휴대전화를 선택하세요."
         }
+    }
+
+    func repairConnection() async {
+        guard let adb = Bridge.adb, !busy, !running else { return }
+        busy = true
+        defer { busy = false }
+        let active = Bridge.devices(await Bridge.run(adb, ["devices", "-l"]))
+        guard active.isEmpty else {
+            await refresh()
+            return
+        }
+        _ = await Bridge.run(adb, ["kill-server"])
+        _ = await Bridge.run(adb, ["start-server"])
+        await refresh()
     }
 
     static func validEndpoint(_ text: String) -> Bool {
@@ -189,6 +244,7 @@ final class MirrorSession: ObservableObject {
             status = "선택한 휴대전화가 연결되어 있지 않아요."
             return
         }
+        let serial = await Bridge.run(adb, ["-s", target, "shell", "getprop", "ro.serialno"])
         guard let engine = Bundle.main.url(forResource: "scrcpy", withExtension: nil, subdirectory: "Engine") else {
             status = "미러링 엔진을 찾을 수 없어요."
             return
@@ -219,6 +275,11 @@ final class MirrorSession: ObservableObject {
         var env = ProcessInfo.processInfo.environment
         env["ADB"] = adb.path
         env["SCRCPY_SERVER_PATH"] = engine.deletingLastPathComponent().appendingPathComponent("scrcpy-server").path
+        let opacityFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Sideflip-opacity-\(UUID().uuidString)")
+        self.opacityFile = opacityFile
+        setOpacity(opacity)
+        env["SIDEFLIP_OPACITY_FILE"] = opacityFile.path
         env["SIDEFLIP_OPACITY"] = String(opacity)
         env["SIDEFLIP_COMMAND"] = command ? "1" : nil
         env["SIDEFLIP_HANGUL"] = hangul ? "1" : nil
@@ -243,6 +304,10 @@ final class MirrorSession: ObservableObject {
         do {
             try child.run()
             process = child
+            UserDefaults.standard.set(target, forKey: "lastMirrorDevice")
+            if serial.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil {
+                UserDefaults.standard.set(serial, forKey: "lastMirrorSerial")
+            }
             running = true
             status = "미러링 화면을 여는 중…"
             Task {
@@ -250,6 +315,8 @@ final class MirrorSession: ObservableObject {
                 child.waitUntilExit()
                 guard process === child else { return }
                 blurTask?.cancel()
+                try? FileManager.default.removeItem(at: opacityFile)
+                self.opacityFile = nil
                 process = nil
                 running = false
                 ready = false
@@ -259,6 +326,8 @@ final class MirrorSession: ObservableObject {
             }
         } catch {
             pipe.fileHandleForReading.readabilityHandler = nil
+            try? FileManager.default.removeItem(at: opacityFile)
+            self.opacityFile = nil
             status = "미러링을 시작할 수 없어요. \(error.localizedDescription)"
         }
     }
@@ -293,6 +362,15 @@ final class MirrorSession: ObservableObject {
                     lastOutput = String(line.prefix(260))
                 }
             }
+        }
+    }
+
+    func setOpacity(_ opacity: Double) {
+        guard let opacityFile else { return }
+        do {
+            try Data(String(opacity).utf8).write(to: opacityFile, options: .atomic)
+        } catch {
+            status = "창 불투명도를 적용하지 못했어요."
         }
     }
 

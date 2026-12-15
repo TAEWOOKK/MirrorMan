@@ -26,16 +26,88 @@
  #include <string.h>
  #include <SDL3/SDL.h>
  
-@@ -1231,6 +1233,8 @@
+@@ -530,6 +532,7 @@
+ bool
+ sc_screen_init(struct sc_screen *screen,
+                const struct sc_screen_params *params) {
++    screen->sideflip_opacity_timer = 0;
+     screen->controller = params->controller;
+ 
+     screen->resize_pending = false;
+@@ -859,6 +862,9 @@
+ 
+ void
+ sc_screen_destroy(struct sc_screen *screen) {
++    if (screen->sideflip_opacity_timer) {
++        SDL_RemoveTimer(screen->sideflip_opacity_timer);
++    }
+ #ifndef NDEBUG
+     assert(!screen->open);
+ #endif
+@@ -1219,9 +1225,47 @@
+     (void) ok; // ignore failure
+ }
+ 
++// SDL window APIs run on the main thread, even when video is paused.
++static Uint32 SDLCALL
++sideflip_opacity_tick(void *userdata, SDL_TimerID timer, Uint32 interval) {
++    (void) userdata;
++    (void) timer;
++    SDL_Event event = {.type = SC_EVENT_SIDEFLIP_OPACITY};
++    SDL_PushEvent(&event);
++    return interval;
++}
++
++static void
++sideflip_update_opacity(SDL_Window *window) {
++    const char *path = getenv("SIDEFLIP_OPACITY_FILE");
++    if (!path) {
++        return;
++    }
++    FILE *file = fopen(path, "r");
++    if (!file) {
++        return;
++    }
++    float opacity = 0;
++    char value[32];
++    if (fgets(value, sizeof(value), file)) {
++        opacity = (float) strtod(value, NULL);
++    }
++    fclose(file);
++
++    float current = SDL_GetWindowOpacity(window);
++    if (opacity >= .35f && opacity <= 1.f
++            && (opacity > current + .001f || opacity < current - .001f)
++            && !SDL_SetWindowOpacity(window, opacity)) {
++        LOGW("Sideflip opacity: %s", SDL_GetError());
++    }
++}
++
+ bool
+ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
+     switch (event->type) {
++        case SC_EVENT_SIDEFLIP_OPACITY:
++            sideflip_update_opacity(screen->window);
++            return true;
+         case SC_EVENT_OPEN_WINDOW: {
+             struct sc_size *size = event->user.data1;
+             assert(size);
+@@ -1230,7 +1274,14 @@
+             free(size);
              screen->content_size = get_oriented_size(screen->frame_size,
                                                       screen->orientation);
++            if (getenv("SIDEFLIP_OPACITY_FILE")) {
++                sideflip_update_opacity(screen->window);
++                screen->sideflip_opacity_timer =
++                    SDL_AddTimer(120, sideflip_opacity_tick, NULL);
++            }
              sc_screen_show_initial_window(screen);
 +            puts("SIDEFLIP_READY");
 +            fflush(stdout);
  
              if (sc_screen_is_relative_mode(screen)) {
                  // Capture mouse on start
-@@ -1248,6 +1252,12 @@
+@@ -1248,6 +1299,12 @@
              }
              return true;
          }
@@ -48,6 +120,26 @@
          case SDL_EVENT_WINDOW_EXPOSED:
              sc_screen_render(screen, true);
              return true;
+--- a/app/src/screen.h
++++ b/app/src/screen.h
+@@ -29,6 +29,7 @@
+ #endif
+ 
+ struct sc_screen {
++    SDL_TimerID sideflip_opacity_timer;
+     struct sc_frame_sink frame_sink; // frame sink trait
+ 
+ #ifndef NDEBUG
+--- a/app/src/events.h
++++ b/app/src/events.h
+@@ -11,6 +11,7 @@
+ enum {
+     SC_EVENT_NEW_FRAME = SDL_EVENT_USER,
+     SC_EVENT_OPEN_WINDOW,
++    SC_EVENT_SIDEFLIP_OPACITY,
+     SC_EVENT_DEVICE_DISCONNECTED,
+     SC_EVENT_SERVER_CONNECTION_FAILED,
+     SC_EVENT_SERVER_CONNECTED,
 --- a/app/src/input_manager.c
 +++ b/app/src/input_manager.c
 @@ -422,6 +422,52 @@
