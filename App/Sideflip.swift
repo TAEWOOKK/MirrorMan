@@ -28,6 +28,8 @@ final class ConnectionForm: ObservableObject {
     @Published var code = ""
     @Published var address = ""
     @Published var showUnlockHelp = false
+    @Published var platform = "android"
+    @Published var iPhoneStatus = "Apple의 iPhone 미러링에서 연결을 이어갑니다."
 }
 
 struct Dashboard: View {
@@ -62,10 +64,13 @@ struct Dashboard: View {
                     .resizable().frame(width: 48, height: 48).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Sideflip").font(.system(size: 27, weight: .bold))
-                    Text("Android 화면과 입력을 Mac에서").foregroundStyle(.secondary)
+                    Text("휴대전화 화면과 입력을 Mac에서").foregroundStyle(.secondary)
                 }
                 Spacer()
-                if mirror.running {
+                if form.platform == "iphone" {
+                    Button("iPhone 미러링 열기", action: openIPhoneMirroring)
+                        .buttonStyle(.borderedProminent)
+                } else if mirror.running {
                     if mirror.ready {
                         Button("잠금 입력 도움") { form.showUnlockHelp.toggle() }
                             .popover(isPresented: $form.showUnlockHelp) { unlockHelp }
@@ -82,18 +87,30 @@ struct Dashboard: View {
             }
             .padding(.horizontal, 24).padding(.vertical, 16)
             Divider()
-            settingsContent
-                .padding(.horizontal, 20).padding(.vertical, 12)
+            #if !SIDEFLIP_DOCS
+            Picker("휴대전화 종류", selection: $form.platform) {
+                Text("Android").tag("android")
+                Text("iPhone").tag("iphone")
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 340)
+            .padding(.top, 12)
+            .disabled(mirror.running || mirror.busy)
+            #endif
+            Group {
+                if form.platform == "iphone" { iPhoneConnection } else { settingsContent }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 12)
             Divider()
             HStack(spacing: 10) {
-                if mirror.busy || (mirror.running && !mirror.ready) {
+                if form.platform == "android" && (mirror.busy || (mirror.running && !mirror.ready)) {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: mirror.ready ? "checkmark.circle.fill" : "info.circle")
                         .foregroundStyle(mirror.ready ? accent : Color.secondary)
                         .accessibilityHidden(true)
                 }
-                Text(mirror.status).font(.callout).textSelection(.enabled)
+                Text(form.platform == "iphone" ? form.iPhoneStatus : mirror.status).font(.callout).textSelection(.enabled)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 24).padding(.vertical, 12)
@@ -132,6 +149,43 @@ struct Dashboard: View {
             profiles.tabItem { Label("앱별 설정", systemImage: "square.grid.2x2") }.tag("apps")
         }
         #endif
+    }
+
+    private var iPhoneConnection: some View {
+        Form {
+            Section("iPhone 연결 준비") {
+                Label("iPhone과 Mac을 같은 Apple 계정에 로그인하세요.", systemImage: "person.crop.circle")
+                Label("두 기기 모두 Wi-Fi와 Bluetooth를 켜세요.", systemImage: "wifi")
+                Label("iPhone을 잠근 상태로 Mac 가까이에 두세요.", systemImage: "lock.iphone")
+            }
+            Section("잠금 및 인증") {
+                Text("처음 연결할 때 macOS에서 요청하면 iPhone에서 직접 암호를 입력하세요. 연결된 뒤에는 iPhone이 잠긴 상태로 유지돼요.")
+                Text("이 연결의 창 설정, 키보드 조작 및 인증은 Apple의 iPhone 미러링에서 관리합니다.")
+                    .foregroundStyle(.secondary)
+                Link("Apple의 iPhone 미러링 도움말", destination: URL(string: "https://support.apple.com/ko-kr/120421")!)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func openIPhoneMirroring() {
+        guard let application = NSWorkspace.shared.urlForApplication(
+            withBundleIdentifier: "com.apple.ScreenContinuity"
+        ) else {
+            form.iPhoneStatus = "이 Mac에서 iPhone 미러링 앱을 찾을 수 없어요. macOS Sequoia 이상이 필요합니다."
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        form.iPhoneStatus = "iPhone 미러링을 여는 중…"
+        Task { @MainActor in
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: application, configuration: config)
+                form.iPhoneStatus = "Apple의 iPhone 미러링에서 연결을 이어가세요."
+            } catch {
+                form.iPhoneStatus = "iPhone 미러링을 열지 못했어요. 응용 프로그램 폴더에서 열어보세요."
+            }
+        }
     }
 
     private var unlockHelp: some View {
