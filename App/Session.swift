@@ -189,6 +189,8 @@ final class MirrorSession: ObservableObject {
     @Published var ready = false
     @Published private(set) var waitingForUnlock = false
     @Published private(set) var displayOffRequested = false
+    @Published private(set) var guideVisible = false
+    @Published private(set) var guideBusy = false
     @Published var foregroundProtection = false
 
     private var process: Process?
@@ -200,6 +202,9 @@ final class MirrorSession: ObservableObject {
     private var opacityFile: URL?
     private var powerFile: URL?
     private var powerRevision = 0
+    private var guideFile: URL?
+    private var guideRevision = 0
+    private var guideWatch: Task<Void, Never>?
     private var initialScreenOff = false
     private var unlockTask: Task<Void, Never>?
 
@@ -365,6 +370,10 @@ final class MirrorSession: ObservableObject {
         powerRevision = 0
         waitingForUnlock = false
         displayOffRequested = false
+        let guideFile = opacityFile.appendingPathExtension("guide")
+        self.guideFile = guideFile
+        guideRevision = 0
+        env["SIDEFLIP_GUIDE_FILE"] = guideFile.path
         env["SIDEFLIP_POWER_FILE"] = powerFile.path
         env["SIDEFLIP_OPACITY_FILE"] = opacityFile.path
         env["SIDEFLIP_OPACITY"] = String(opacity)
@@ -484,6 +493,7 @@ final class MirrorSession: ObservableObject {
                 guard !Task.isCancelled, process === child else { return }
                 switch Bridge.lockedUser(output) {
                 case false?:
+                    hidePatternGuide()
                     waitingForUnlock = false
                     sendDisplayRequest(on: false)
                     status = "미러링 중"
@@ -514,7 +524,71 @@ final class MirrorSession: ObservableObject {
         }
     }
 
+    func showPatternGuide(center: Double, gap: Double) async {
+        guard ready, !guideBusy, let adb = Bridge.adb, let child = process else { return }
+        guideBusy = true
+        defer { guideBusy = false }
+        let target = device
+        let output = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"], timeout: 3)
+        guard process === child else { return }
+        guard Bridge.lockedUser(output) == true else {
+            status = "휴대전화가 잠겨 있을 때 패턴 가이드를 사용할 수 있어요."
+            return
+        }
+        guard writeGuide(visible: true, center: center, gap: gap) else { return }
+        status = "미러링 창의 점을 따라 드래그하세요."
+        guideWatch?.cancel()
+        guideWatch = Task {
+            for _ in 0..<120 {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, process === child, guideVisible else { return }
+                let output = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"], timeout: 3)
+                guard !Task.isCancelled, process === child else { return }
+                guard Bridge.lockedUser(output) == true else {
+                    hidePatternGuide()
+                    if Bridge.lockedUser(output) == false {
+                        status = "미러링 중"
+                    } else {
+                        status = "잠금 상태를 확인하지 못해 패턴 가이드를 닫았어요."
+                    }
+                    return
+                }
+            }
+            hidePatternGuide()
+            status = "패턴 가이드가 닫혔어요. 필요하면 다시 열 수 있어요."
+        }
+    }
+
+    func updatePatternGuide(center: Double, gap: Double) {
+        if guideVisible { _ = writeGuide(visible: true, center: center, gap: gap) }
+    }
+
+    func hidePatternGuide() {
+        guideWatch?.cancel()
+        if guideVisible { _ = writeGuide(visible: false, center: 0.60, gap: 0.27) }
+    }
+
+    private func writeGuide(visible: Bool, center: Double, gap: Double) -> Bool {
+        guard let guideFile else { return false }
+        guideRevision += 1
+        do {
+            // Only persist the visual grid geometry. Pointer events remain in scrcpy's normal input path.
+            try Data("\(guideRevision) \(visible ? 1 : 0) \(center) \(gap)".utf8)
+                .write(to: guideFile, options: .atomic)
+            guideVisible = visible
+            return true
+        } catch {
+            status = "패턴 가이드를 업데이트하지 못했어요."
+            return false
+        }
+    }
+
     private func clearDisplayState() {
+        guideWatch?.cancel()
+        if let guideFile { try? FileManager.default.removeItem(at: guideFile) }
+        guideFile = nil
+        guideVisible = false
+        guideBusy = false
         if let powerFile { try? FileManager.default.removeItem(at: powerFile) }
         powerFile = nil
         waitingForUnlock = false
@@ -522,6 +596,7 @@ final class MirrorSession: ObservableObject {
     }
 
     func stop() {
+        guideWatch?.cancel()
         unlockTask?.cancel()
         blurTask?.cancel()
         process?.terminate()

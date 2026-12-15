@@ -17,25 +17,76 @@
  
 --- a/app/src/screen.c
 +++ b/app/src/screen.c
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,9 @@
  #include "screen.h"
  
  #include <assert.h>
++#include <math.h>
 +#include <stdio.h>
 +#include <stdlib.h>
  #include <string.h>
  #include <SDL3/SDL.h>
  
-@@ -530,6 +532,8 @@
+@@ -276,6 +279,37 @@
+                          &screen->rect);
+ }
+ 
++static void
++sideflip_dot(SDL_Renderer *renderer, float x, float y, int radius) {
++    for (int row = -radius; row <= radius; ++row) {
++        float span = sqrtf(radius * radius - row * row);
++        SDL_RenderLine(renderer, x - span, y + row, x + span, y + row);
++    }
++}
++
++static void
++sideflip_render_guide(struct sc_screen *screen) {
++    SDL_Renderer *renderer = screen->renderer;
++    SDL_FRect rect = screen->rect;
++    float gap = rect.w * screen->sideflip_guide_gap;
++    float center_x = rect.x + rect.w / 2;
++    float center_y = rect.y + rect.h * screen->sideflip_guide_center;
++    int radius = SDL_max(4, (int) (rect.w * .027f));
++
++    SDL_SetRenderDrawColor(renderer, 18, 25, 40, 255);
++    SDL_RenderFillRect(renderer, &rect);
++    for (int row = -1; row <= 1; ++row) {
++        for (int col = -1; col <= 1; ++col) {
++            float x = center_x + col * gap;
++            float y = center_y + row * gap;
++            SDL_SetRenderDrawColor(renderer, 129, 200, 249, 255);
++            sideflip_dot(renderer, x, y, radius);
++            SDL_SetRenderDrawColor(renderer, 18, 25, 40, 255);
++            sideflip_dot(renderer, x, y, radius - 2);
++        }
++    }
++}
++
+ // render the texture to the renderer
+ //
+ // Set the update_content_rect flag if the window or content size may have
+@@ -351,6 +385,9 @@
+     }
+ 
+ end:
++    if (screen->sideflip_guide_visible && !screen->disconnected) {
++        sideflip_render_guide(screen);
++    }
+     sc_sdl_render_present(renderer);
+ }
+ 
+@@ -530,6 +567,10 @@
  bool
  sc_screen_init(struct sc_screen *screen,
                 const struct sc_screen_params *params) {
 +    screen->sideflip_opacity_timer = 0;
 +    screen->sideflip_power_revision = 0;
++    screen->sideflip_guide_revision = 0;
++    screen->sideflip_guide_visible = false;
      screen->controller = params->controller;
  
      screen->resize_pending = false;
-@@ -859,6 +863,9 @@
+@@ -859,6 +900,9 @@
  
  void
  sc_screen_destroy(struct sc_screen *screen) {
@@ -45,7 +96,7 @@
  #ifndef NDEBUG
      assert(!screen->open);
  #endif
-@@ -1219,9 +1226,70 @@
+@@ -1219,9 +1263,101 @@
      (void) ok; // ignore failure
  }
  
@@ -106,17 +157,48 @@
 +    }
 +}
 +
++static bool
++sideflip_update_guide(struct sc_screen *screen) {
++    const char *path = getenv("SIDEFLIP_GUIDE_FILE");
++    if (!path) {
++        return false;
++    }
++    FILE *file = fopen(path, "r");
++    if (!file) {
++        return false;
++    }
++    unsigned long revision;
++    int visible;
++    float center, gap;
++    bool valid = fscanf(file, "%lu %d %f %f", &revision, &visible,
++                        &center, &gap) == 4;
++    fclose(file);
++    if (!valid || revision <= screen->sideflip_guide_revision
++            || !(center >= .25f && center <= .80f)
++            || !(gap >= .12f && gap <= .40f)) {
++        return false;
++    }
++    screen->sideflip_guide_revision = revision;
++    screen->sideflip_guide_visible = visible == 1;
++    screen->sideflip_guide_center = center;
++    screen->sideflip_guide_gap = gap;
++    return true;
++}
++
  bool
  sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
      switch (event->type) {
 +        case SC_EVENT_SIDEFLIP_OPACITY:
 +            sideflip_update_opacity(screen->window);
 +            sideflip_update_display_power(screen);
++            if (sideflip_update_guide(screen)) {
++                sc_screen_render(screen, false);
++            }
 +            return true;
          case SC_EVENT_OPEN_WINDOW: {
              struct sc_size *size = event->user.data1;
              assert(size);
-@@ -1230,7 +1298,14 @@
+@@ -1230,7 +1366,14 @@
              free(size);
              screen->content_size = get_oriented_size(screen->frame_size,
                                                       screen->orientation);
@@ -131,7 +213,7 @@
  
              if (sc_screen_is_relative_mode(screen)) {
                  // Capture mouse on start
-@@ -1248,6 +1323,12 @@
+@@ -1248,6 +1391,12 @@
              }
              return true;
          }
@@ -146,12 +228,16 @@
              return true;
 --- a/app/src/screen.h
 +++ b/app/src/screen.h
-@@ -29,6 +29,8 @@
+@@ -29,6 +29,12 @@
  #endif
  
  struct sc_screen {
 +    SDL_TimerID sideflip_opacity_timer;
 +    unsigned long sideflip_power_revision;
++    unsigned long sideflip_guide_revision;
++    bool sideflip_guide_visible;
++    float sideflip_guide_center;
++    float sideflip_guide_gap;
      struct sc_frame_sink frame_sink; // frame sink trait
  
  #ifndef NDEBUG

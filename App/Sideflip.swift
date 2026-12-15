@@ -27,6 +27,7 @@ final class ConnectionForm: ObservableObject {
     @Published var pairAddress = ""
     @Published var code = ""
     @Published var address = ""
+    @Published var showUnlockHelp = false
 }
 
 struct Dashboard: View {
@@ -36,6 +37,8 @@ struct Dashboard: View {
     @AppStorage("mirrorAudio") private var audio = true
     @AppStorage("width") private var width = 328.0
     @AppStorage("placement") private var placement = "bottom"
+    @AppStorage("patternCenter") private var patternCenter = 0.60
+    @AppStorage("patternGap") private var patternGap = 0.27
     @AppStorage("opacity") private var opacity = 1.0
     @AppStorage("screenOff") private var screenOff = true
     @AppStorage("top") private var top = false
@@ -64,6 +67,8 @@ struct Dashboard: View {
                 Spacer()
                 if mirror.running {
                     if mirror.ready {
+                        Button("잠금 입력 도움") { form.showUnlockHelp.toggle() }
+                            .popover(isPresented: $form.showUnlockHelp) { unlockHelp }
                         Button(mirror.displayOffRequested || mirror.waitingForUnlock ? "폰 화면 켜기" : "폰 화면 끄기") {
                             mirror.setPhoneDisplay(on: mirror.displayOffRequested || mirror.waitingForUnlock)
                         }
@@ -101,6 +106,8 @@ struct Dashboard: View {
             await mirror.refresh()
             #endif
         }
+        .onChange(of: patternCenter) { _, _ in updateGuide() }
+        .onChange(of: patternGap) { _, _ in updateGuide() }
         .onChange(of: opacity) { _, value in mirror.setOpacity(value) }
         .onChange(of: kakaoAway) { _, value in mirror.foregroundProtection = value }
     }
@@ -127,12 +134,48 @@ struct Dashboard: View {
         #endif
     }
 
+    private var unlockHelp: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("잠금 입력 도움").font(.headline)
+            Text("폰에서 패턴 입력 화면을 연 다음, 미러링 창의 점을 폰의 점에 맞추세요. 창에서 마우스를 누른 채 패턴을 그리면 입력이 Android로 전달돼요.")
+                .fixedSize(horizontal: false, vertical: true)
+            if mirror.guideVisible {
+                Button("패턴 가이드 닫기") { mirror.hidePatternGuide() }
+            } else {
+                Button("패턴 가이드 표시") {
+                    Task {
+                        await mirror.showPatternGuide(center: patternCenter, gap: patternGap)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(mirror.guideBusy)
+            }
+            Slider(value: $patternCenter, in: 0.25...0.80, step: 0.01) { Text("점 위치 (위·아래)") }
+            Slider(value: $patternGap, in: 0.12...0.40, step: 0.01) { Text("점 간격") }
+            Button("가이드 위치 초기화") {
+                patternCenter = 0.60
+                patternGap = 0.27
+            }
+            Divider()
+            Text("PIN이나 비밀번호는 폰에서 입력 화면을 열고, 미러링 창에 포커스를 둔 상태에서 키보드로 입력하세요. 기기에서 키보드 입력을 허용할 때 사용할 수 있어요.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(20)
+        .frame(width: 380)
+    }
+
+    private func updateGuide() {
+        mirror.updatePatternGuide(center: patternCenter, gap: patternGap)
+    }
+
     private var connection: some View {
         Form {
             if mirror.waitingForUnlock {
                 Section("휴대전화 잠금 해제") {
-                    Label("패턴은 휴대전화에서 직접 입력하세요.", systemImage: "lock")
-                    hint("미러링 창에는 보호된 패턴 화면이 표시되지 않아요. 잠금 해제 후에는 폰 화면만 꺼져요.")
+                    Label("휴대전화가 잠겨 있어요.", systemImage: "lock")
+                    hint("폰에서 직접 풀거나 ‘잠금 입력 도움’을 열어보세요. 잠금이 풀리면 폰 화면만 꺼져요.")
                 }
             }
             Section("휴대전화 연결") {
