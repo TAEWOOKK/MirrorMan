@@ -27,7 +27,7 @@
  #include <string.h>
  #include <SDL3/SDL.h>
  
-@@ -276,6 +279,39 @@
+@@ -276,6 +279,189 @@
                           &screen->rect);
  }
  
@@ -39,35 +39,185 @@
 +    }
 +}
 +
++static SDL_FPoint
++sideflip_guide_point(const struct sc_screen *screen, int index) {
++    SDL_FRect rect = screen->rect;
++    float gap = rect.w * screen->sideflip_guide_gap;
++    float offset = (screen->sideflip_guide_center - .50f) * (2520.f / 1080.f) * rect.w;
++    float center_y = SDL_clamp(rect.y + rect.h / 2 + offset,
++                               rect.y + gap + 10, rect.y + rect.h - gap - 10);
++    return (SDL_FPoint) {
++        rect.x + rect.w / 2 + (index % 3 - 1) * gap,
++        center_y + (index / 3 - 1) * gap,
++    };
++}
++
++static void
++sideflip_guide_clear(struct sc_screen *screen) {
++    screen->sideflip_dragging = false;
++    screen->sideflip_pointer = (SDL_FPoint) {0};
++    SDL_memset(screen->sideflip_points, 0, sizeof(screen->sideflip_points));
++    screen->sideflip_point_count = 0;
++}
++
++static bool
++sideflip_guide_selected(const struct sc_screen *screen, int index) {
++    for (uint8_t i = 0; i < screen->sideflip_point_count; ++i) {
++        if (screen->sideflip_points[i] == index) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static void
++sideflip_guide_sample(struct sc_screen *screen, SDL_FPoint p) {
++    float threshold = screen->rect.w * screen->sideflip_guide_gap * .23f;
++    for (uint8_t i = 0; i < 9; ++i) {
++        SDL_FPoint point = sideflip_guide_point(screen, i);
++        float dx = point.x - p.x;
++        float dy = point.y - p.y;
++        if (dx * dx + dy * dy <= threshold * threshold
++                && !sideflip_guide_selected(screen, i)) {
++            screen->sideflip_points[screen->sideflip_point_count++] = i;
++            return;
++        }
++    }
++}
++
++static void
++sideflip_guide_line(SDL_Renderer *renderer, SDL_FPoint a, SDL_FPoint b,
++                    float radius) {
++    float dx = b.x - a.x;
++    float dy = b.y - a.y;
++    float length = sqrtf(dx * dx + dy * dy);
++    if (length < 1.f) {
++        return;
++    }
++    float x = -dy * radius / length;
++    float y = dx * radius / length;
++    SDL_FColor color = {.r = .66f, .g = .76f, .b = 1.f, .a = 1.f};
++    SDL_Vertex verts[4] = {
++        {.position = {a.x + x, a.y + y}, .color = color},
++        {.position = {a.x - x, a.y - y}, .color = color},
++        {.position = {b.x - x, b.y - y}, .color = color},
++        {.position = {b.x + x, b.y + y}, .color = color},
++    };
++    const int indices[] = {0, 1, 2, 0, 2, 3};
++    SDL_RenderGeometry(renderer, NULL, verts, 4, indices, 6);
++}
++
 +static void
 +sideflip_render_guide(struct sc_screen *screen) {
 +    SDL_Renderer *renderer = screen->renderer;
 +    SDL_FRect rect = screen->rect;
-+    float gap = rect.w * screen->sideflip_guide_gap;
-+    float center_x = rect.x + rect.w / 2;
-+    float offset = (screen->sideflip_guide_center - .50f) * (2520.f / 1080.f) * rect.w;
-+    float center_y = SDL_clamp(rect.y + rect.h / 2 + offset,
-+                               rect.y + gap + 10, rect.y + rect.h - gap - 10);
-+    int radius = SDL_max(4, (int) (rect.w * .027f));
++    int radius = SDL_max(3, (int) (rect.w * .016f));
 +
-+    SDL_SetRenderDrawColor(renderer, 18, 25, 40, 255);
-+    SDL_RenderFillRect(renderer, &rect);
-+    for (int row = -1; row <= 1; ++row) {
-+        for (int col = -1; col <= 1; ++col) {
-+            float x = center_x + col * gap;
-+            float y = center_y + row * gap;
-+            SDL_SetRenderDrawColor(renderer, 129, 200, 249, 255);
-+            sideflip_dot(renderer, x, y, radius);
-+            SDL_SetRenderDrawColor(renderer, 18, 25, 40, 255);
-+            sideflip_dot(renderer, x, y, radius - 2);
++    // Quiet gradient and a small lock keep the focus on the target grid.
++    for (int band = 0; band < 48; ++band) {
++        SDL_FRect tile = {rect.x, rect.y + rect.h * band / 48,
++                          rect.w, rect.h / 48 + 1};
++        SDL_SetRenderDrawColor(renderer, 27 - band / 5, 35 - band / 4,
++                              55 - band / 2, 255);
++        SDL_RenderFillRect(renderer, &tile);
++    }
++    float center_x = rect.x + rect.w / 2;
++    float lock_y = rect.y + rect.h * .20f;
++    float lock_size = rect.w * .075f;
++    SDL_FPoint shackle[17];
++    for (int i = 0; i <= 16; ++i) {
++        float theta = (float) M_PI * i / 16.f;
++        shackle[i] = (SDL_FPoint) {center_x + cosf(theta) * lock_size * .33f,
++                                 lock_y - sinf(theta) * lock_size * .40f};
++    }
++    SDL_SetRenderDrawColor(renderer, 211, 220, 245, 255);
++    SDL_RenderLines(renderer, shackle, 17);
++    SDL_FRect lock = {center_x - lock_size * .55f, lock_y,
++                      lock_size * 1.10f, lock_size * .78f};
++    SDL_RenderFillRect(renderer, &lock);
++
++    if (screen->sideflip_dragging && screen->sideflip_guide_trace) {
++        for (uint8_t i = 0; i < screen->sideflip_point_count; ++i) {
++            SDL_FPoint a = sideflip_guide_point(screen, screen->sideflip_points[i]);
++            SDL_FPoint b = i + 1 < screen->sideflip_point_count
++                         ? sideflip_guide_point(screen, screen->sideflip_points[i + 1])
++                         : screen->sideflip_pointer;
++            sideflip_guide_line(renderer, a, b, SDL_max(1.f, rect.w * .004f));
 +        }
 +    }
++
++    for (int i = 0; i < 9; ++i) {
++        SDL_FPoint point = sideflip_guide_point(screen, i);
++        bool selected = screen->sideflip_guide_trace && sideflip_guide_selected(screen, i);
++        if (selected) {
++            SDL_SetRenderDrawColor(renderer, 63, 82, 132, 255);
++            sideflip_dot(renderer, point.x, point.y, radius * 2);
++        }
++        SDL_SetRenderDrawColor(renderer, selected ? 180 : 219, selected ? 197 : 227, 250, 255);
++        sideflip_dot(renderer, point.x, point.y, radius);
++    }
++    SDL_SetRenderDrawColor(renderer, 178, 188, 213, 255);
++    SDL_FRect home = {center_x - rect.w * .14f, rect.y + rect.h - rect.w * .038f,
++                      rect.w * .28f, SDL_max(2.f, rect.w * .007f)};
++    SDL_RenderFillRect(renderer, &home);
++}
++
++static bool
++sideflip_guide_track(struct sc_screen *screen, const SDL_Event *event) {
++    if (!screen->window_shown || !screen->sideflip_guide_visible
++            || !screen->sideflip_guide_trace || screen->disconnected
++            || screen->rect.h <= screen->rect.w) {
++        return false;
++    }
++    if (event->type == SDL_EVENT_MOUSE_BUTTON_UP && event->button.button == SDL_BUTTON_LEFT) {
++        bool redraw = screen->sideflip_dragging;
++        sideflip_guide_clear(screen);
++        return redraw;
++    }
++    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
++        bool redraw = screen->sideflip_dragging;
++        sideflip_guide_clear(screen);
++        return redraw;
++    }
++
++    float scale = sc_sdl_get_window_pixel_density(screen->window);
++    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
++        sideflip_guide_clear(screen);
++        if (!sc_screen_content_contains(screen, event->button.x, event->button.y)) {
++            return false;
++        }
++        screen->sideflip_dragging = true;
++        screen->sideflip_pointer = (SDL_FPoint) {event->button.x * scale, event->button.y * scale};
++        sideflip_guide_sample(screen, screen->sideflip_pointer);
++        return true;
++    }
++    if (event->type == SDL_EVENT_MOUSE_MOTION && screen->sideflip_dragging) {
++        SDL_FRect rect = screen->rect;
++        SDL_FPoint next = {
++            SDL_clamp(event->motion.x * scale, rect.x, rect.x + rect.w),
++            SDL_clamp(event->motion.y * scale, rect.y, rect.y + rect.h),
++        };
++        SDL_FPoint last = screen->sideflip_pointer;
++        // Fast swipes may skip over a dot between two pointer events.
++        float travel = hypotf(next.x - last.x, next.y - last.y);
++        int steps = SDL_clamp((int) (travel / SDL_max(1.f, rect.w * .025f)) + 1, 1, 64);
++        for (int i = 1; i <= steps; ++i) {
++            float t = (float) i / steps;
++            sideflip_guide_sample(screen, (SDL_FPoint) {
++                last.x + (next.x - last.x) * t,
++                last.y + (next.y - last.y) * t,
++            });
++        }
++        screen->sideflip_pointer = next;
++        return true;
++    }
++    return false;
 +}
 +
  // render the texture to the renderer
  //
  // Set the update_content_rect flag if the window or content size may have
-@@ -351,6 +387,10 @@
+@@ -351,6 +537,10 @@
      }
  
  end:
@@ -78,7 +228,7 @@
      sc_sdl_render_present(renderer);
  }
  
-@@ -530,6 +570,10 @@
+@@ -530,6 +720,13 @@
  bool
  sc_screen_init(struct sc_screen *screen,
                 const struct sc_screen_params *params) {
@@ -86,10 +236,13 @@
 +    screen->sideflip_power_revision = 0;
 +    screen->sideflip_guide_revision = 0;
 +    screen->sideflip_guide_visible = false;
++    screen->sideflip_guide_trace = false;
++    screen->sideflip_dragging = false;
++    screen->sideflip_point_count = 0;
      screen->controller = params->controller;
  
      screen->resize_pending = false;
-@@ -859,6 +903,9 @@
+@@ -859,6 +1056,9 @@
  
  void
  sc_screen_destroy(struct sc_screen *screen) {
@@ -99,7 +252,7 @@
  #ifndef NDEBUG
      assert(!screen->open);
  #endif
-@@ -1219,9 +1266,102 @@
+@@ -1219,9 +1419,107 @@
      (void) ok; // ignore failure
  }
  
@@ -171,17 +324,19 @@
 +        return false;
 +    }
 +    unsigned long revision;
-+    int visible;
++    int visible, trace;
 +    float center, gap;
-+    bool valid = fscanf(file, "%lu %d %f %f", &revision, &visible,
-+                        &center, &gap) == 4;
++    bool valid = fscanf(file, "%lu %d %f %f %d", &revision, &visible,
++                        &center, &gap, &trace) == 5;
 +    fclose(file);
 +    if (!valid || revision <= screen->sideflip_guide_revision
 +            || !(center >= .25f && center <= .80f)
 +            || !(gap >= .12f && gap <= .40f)) {
 +        return false;
 +    }
++    sideflip_guide_clear(screen);
 +    screen->sideflip_guide_revision = revision;
++    screen->sideflip_guide_trace = trace == 1;
 +    screen->sideflip_guide_visible = visible == 1;
 +    screen->sideflip_guide_center = center;
 +    screen->sideflip_guide_gap = gap;
@@ -190,6 +345,9 @@
 +
  bool
  sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
++    if (sideflip_guide_track(screen, event)) {
++        sc_screen_render(screen, false);
++    }
      switch (event->type) {
 +        case SC_EVENT_SIDEFLIP_OPACITY:
 +            sideflip_update_opacity(screen->window);
@@ -202,7 +360,7 @@
          case SC_EVENT_OPEN_WINDOW: {
              struct sc_size *size = event->user.data1;
              assert(size);
-@@ -1230,7 +1370,14 @@
+@@ -1230,7 +1528,14 @@
              free(size);
              screen->content_size = get_oriented_size(screen->frame_size,
                                                       screen->orientation);
@@ -217,7 +375,7 @@
  
              if (sc_screen_is_relative_mode(screen)) {
                  // Capture mouse on start
-@@ -1248,6 +1395,12 @@
+@@ -1248,6 +1553,12 @@
              }
              return true;
          }
@@ -230,9 +388,17 @@
          case SDL_EVENT_WINDOW_EXPOSED:
              sc_screen_render(screen, true);
              return true;
+@@ -1277,6 +1588,7 @@
+             }
+             return true;
+         case SC_EVENT_DEVICE_DISCONNECTED:
++            sideflip_guide_clear(screen);
+             assert(!screen->disconnected);
+             screen->disconnected = true;
+             if (!screen->window_shown) {
 --- a/app/src/screen.h
 +++ b/app/src/screen.h
-@@ -29,6 +29,12 @@
+@@ -29,6 +29,17 @@
  #endif
  
  struct sc_screen {
@@ -242,6 +408,11 @@
 +    bool sideflip_guide_visible;
 +    float sideflip_guide_center;
 +    float sideflip_guide_gap;
++    bool sideflip_guide_trace;
++    bool sideflip_dragging;
++    SDL_FPoint sideflip_pointer;
++    uint8_t sideflip_points[9];
++    uint8_t sideflip_point_count;
      struct sc_frame_sink frame_sink; // frame sink trait
  
  #ifndef NDEBUG

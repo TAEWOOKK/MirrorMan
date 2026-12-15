@@ -40,6 +40,7 @@ struct Dashboard: View {
     @AppStorage("width") private var width = 328.0
     @AppStorage("placement") private var placement = "bottom"
     @AppStorage("autoPatternGuide") private var autoPatternGuide = false
+    @AppStorage("patternShowsTrace") private var patternShowsTrace = true
     @AppStorage("patternCenter") private var patternCenter = 0.60
     @AppStorage("patternGap") private var patternGap = 0.27
     @AppStorage("opacity") private var opacity = 1.0
@@ -131,6 +132,7 @@ struct Dashboard: View {
             mirror.watchForPatternPrompt(enabled: autoPatternGuide)
         }
         .onChange(of: autoPatternGuide) { _, enabled in mirror.watchForPatternPrompt(enabled: enabled) }
+        .onChange(of: patternShowsTrace) { _, _ in updateGuide() }
         .onChange(of: patternCenter) { _, _ in updateGuide() }
         .onChange(of: patternGap) { _, _ in updateGuide() }
         .onChange(of: opacity) { _, value in mirror.setOpacity(value) }
@@ -225,6 +227,9 @@ struct Dashboard: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(mirror.guideBusy)
             }
+            Toggle("패턴 선 표시", isOn: $patternShowsTrace)
+            Text("드래그하는 동안만 연결선을 보여줘요.")
+                .font(.callout).foregroundStyle(.secondary)
             Slider(value: $patternCenter, in: 0.25...0.80, step: 0.01) { Text("점 위치 (위·아래)") }
             Slider(value: $patternGap, in: 0.12...0.40, step: 0.01) { Text("점 간격") }
             Button("가이드 위치 초기화") {
@@ -242,7 +247,7 @@ struct Dashboard: View {
     }
 
     private func updateGuide() {
-        mirror.updatePatternGuide(center: patternCenter, gap: patternGap)
+        mirror.updatePatternGuide(center: patternCenter, gap: patternGap, showsTrace: patternShowsTrace)
     }
 
     private var connection: some View {

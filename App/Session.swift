@@ -240,6 +240,7 @@ final class MirrorSession: ObservableObject {
     private var suppressGuideUntilPromptCloses = false
     private var guideCenter = 0.60
     private var guideGap = 0.27
+    private var guideShowsTrace = true
     private var initialScreenOff = false
     private var unlockTask: Task<Void, Never>?
 
@@ -697,9 +698,10 @@ final class MirrorSession: ObservableObject {
         }
     }
 
-    func updatePatternGuide(center: Double, gap: Double) {
+    func updatePatternGuide(center: Double, gap: Double, showsTrace: Bool) {
         guideCenter = center
         guideGap = gap
+        guideShowsTrace = showsTrace
         if guideVisible { _ = writeGuide(visible: true, center: center, gap: gap) }
     }
 
@@ -715,7 +717,7 @@ final class MirrorSession: ObservableObject {
         guideRevision += 1
         do {
             // Only persist the visual grid geometry. Pointer events remain in scrcpy's normal input path.
-            try Data("\(guideRevision) \(visible ? 1 : 0) \(center) \(gap)".utf8)
+            try Data("\(guideRevision) \(visible ? 1 : 0) \(center) \(gap) \(guideShowsTrace ? 1 : 0)".utf8)
                 .write(to: guideFile, options: .atomic)
             guideVisible = visible
             return true
