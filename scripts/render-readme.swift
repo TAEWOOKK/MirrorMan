@@ -23,8 +23,8 @@ private struct DemoComposition: View {
         HStack(spacing: 32) {
             CapturedPhone(screen: screen)
                 .shadow(color: .black.opacity(0.14), radius: 18, y: 9)
-            Dashboard(mirror: mirror, initialTab: "display")
-                .frame(width: 720, height: 840)
+            Dashboard(mirror: mirror, initialTab: "connection")
+                .frame(width: 720, height: 545)
                 .background(.background)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.black.opacity(0.10)))
@@ -39,10 +39,8 @@ private struct DemoComposition: View {
 struct ReadmeRenderer {
     @MainActor static func main() throws {
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-        let icon = URL(fileURLWithPath: CommandLine.arguments[2])
         let app = NSApplication.shared
         app.appearance = NSAppearance(named: .aqua)
-        app.applicationIconImage = NSImage(contentsOf: icon)
 
         let preferences = UserDefaults(suiteName: "com.taewookk.sideflip.documentation")!
         preferences.register(defaults: ["mouseBack": true, "command": true, "hangul": true, "escape": true])
@@ -53,18 +51,20 @@ struct ReadmeRenderer {
         guard let screen = NSImage(contentsOf: root.appendingPathComponent("android-demo-capture.png")) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        try render(DemoComposition(mirror: mock, screen: screen).defaultAppStorage(preferences),
-                   size: NSSize(width: 1062, height: 920),
+        let connection = MirrorSession()
+        connection.devices = [AndroidDevice(id: "demo", name: "Galaxy Z Flip7")]
+        connection.selected = "demo"
+        connection.status = "플립7이 연결됐어요."
+        try render(DemoComposition(mirror: connection, screen: screen).defaultAppStorage(preferences),
+                   size: NSSize(width: 1062, height: 625),
                    path: root.appendingPathComponent("mirrorman-demo.png"))
-        let idle = MirrorSession()
-        idle.status = "선택한 설정은 다음 미러링부터 적용돼요."
-        try render(Dashboard(mirror: idle, initialTab: "keys").defaultAppStorage(preferences)
+        try render(Dashboard(mirror: MirrorSession(), initialTab: "keys").defaultAppStorage(preferences)
             .background(Color(nsColor: .windowBackgroundColor)),
-                   size: NSSize(width: 760, height: 655),
+                   size: NSSize(width: 760, height: 565),
                    path: root.appendingPathComponent("mirrorman-keyboard.png"))
         try render(Dashboard(mirror: mock, initialTab: "apps").defaultAppStorage(preferences)
             .background(Color(nsColor: .windowBackgroundColor)),
-                   size: NSSize(width: 760, height: 690),
+                   size: NSSize(width: 760, height: 620),
                    path: root.appendingPathComponent("mirrorman-apps.png"))
     }
 

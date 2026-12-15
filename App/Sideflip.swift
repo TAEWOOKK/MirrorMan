@@ -76,73 +76,9 @@ struct Dashboard: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Image(nsImage: NSApplication.shared.applicationIconImage)
-                    .resizable().frame(width: 48, height: 48).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("MirrorMan").font(.system(size: 27, weight: .semibold))
-                    Text("휴대전화 화면과 입력을 Mac에서").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    form.setupConnection = form.platform == "iphone" ? .iphone : .usb
-                    form.showSetupGuide = true
-                } label: {
-                    Label("처음 사용 도움말", systemImage: "questionmark.circle")
-                        .labelStyle(.iconOnly)
-                }
-                .help("처음 사용 도움말")
-                if form.platform == "iphone" {
-                    Button("iPhone 미러링 열기", action: openIPhoneMirroring)
-                        .buttonStyle(.borderedProminent)
-                } else if mirror.running {
-                    if mirror.ready {
-                        Button("잠금 입력 도움") { form.showUnlockHelp.toggle() }
-                            .popover(isPresented: $form.showUnlockHelp) { unlockHelp }
-                        Button(mirror.displayOffRequested || mirror.waitingForUnlock ? "폰 화면 켜기" : "폰 화면 끄기") {
-                            mirror.setPhoneDisplay(on: mirror.displayOffRequested || mirror.waitingForUnlock)
-                        }
-                    } else {
-                        Button("폰 화면 켜기", action: mirror.wakePhoneDisplay)
-                    }
-                    Button("미러링 종료", role: .destructive, action: mirror.stop)
-                } else {
-                    Button("미러링 시작", action: start)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(mirror.busy || (!hasSelectedDevice && quickAddress == nil))
-                }
-            }
-            .padding(.horizontal, 24).padding(.vertical, 16)
-            Divider()
-            #if !SIDEFLIP_DOCS
-            Picker("휴대전화 종류", selection: $form.platform) {
-                Text("Android").tag("android")
-                Text("iPhone").tag("iphone")
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 340)
-            .padding(.top, 12)
-            .disabled(mirror.running || mirror.busy)
-            #endif
-            Group {
-                if form.platform == "iphone" { iPhoneConnection } else { settingsContent }
-            }
-            .padding(.horizontal, 20).padding(.vertical, 12)
-            Divider()
-            HStack(spacing: 10) {
-                if form.platform == "android" && (mirror.busy || (mirror.running && !mirror.ready)) {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: mirror.ready ? "checkmark.circle.fill" : "info.circle")
-                        .foregroundStyle(mirror.ready ? Color.primary : Color.secondary)
-                        .accessibilityHidden(true)
-                }
-                Text(form.platform == "iphone" ? form.iPhoneStatus : mirror.status).font(.callout).textSelection(.enabled)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 24).padding(.vertical, 12)
-        }
+        settingsContent
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
         .frame(minWidth: 550, minHeight: 430)
         .tint(accent)
         .sheet(isPresented: $form.showSetupGuide) {
@@ -194,8 +130,10 @@ struct Dashboard: View {
         // Render the real settings pane with its title for the README.
         VStack(alignment: .leading, spacing: 4) {
             switch form.tab {
+            case "connection":
+                connectionTab
             case "apps":
-                profiles
+                appSettings
             case "keys":
                 Label("키보드와 마우스", systemImage: "keyboard")
                     .font(.headline)
@@ -210,12 +148,65 @@ struct Dashboard: View {
         }
         #else
         TabView(selection: $form.tab) {
-            connection.tabItem { Label("연결", systemImage: "link") }.tag("connection")
+            connectionTab.tabItem { Label("연결", systemImage: "link") }.tag("connection")
             display.tabItem { Label("미러링 창", systemImage: "macwindow") }.tag("display")
             keys.tabItem { Label("키보드와 마우스", systemImage: "keyboard") }.tag("keys")
-            profiles.tabItem { Label("앱별 설정", systemImage: "square.grid.2x2") }.tag("apps")
+            appSettings.tabItem { Label("앱별 설정", systemImage: "square.grid.2x2") }.tag("apps")
         }
         #endif
+    }
+
+    private var connectionTab: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Picker("휴대전화 종류", selection: $form.platform) {
+                    Text("Android").tag("android")
+                    Text("iPhone").tag("iphone")
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 208)
+                .disabled(mirror.running || mirror.busy)
+
+                Spacer(minLength: 0)
+                Button {
+                    form.setupConnection = form.platform == "iphone" ? .iphone : .usb
+                    form.showSetupGuide = true
+                } label: {
+                    Label("연결 도움말", systemImage: "questionmark.circle")
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+
+            if form.platform == "iphone" {
+                iPhoneConnection
+            } else {
+                connection
+            }
+            statusBar(iPhone: form.platform == "iphone")
+        }
+    }
+
+    private func statusBar(iPhone: Bool = false) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 10) {
+                if !iPhone && (mirror.busy || (mirror.running && !mirror.ready)) {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: !iPhone && mirror.ready ? "checkmark.circle.fill" : "info.circle")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(iPhone ? form.iPhoneStatus : mirror.status)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+        }
     }
 
     private var iPhoneConnection: some View {
@@ -224,6 +215,11 @@ struct Dashboard: View {
                 Label("iPhone과 Mac을 같은 Apple 계정에 로그인하세요.", systemImage: "person.crop.circle")
                 Label("두 기기 모두 Wi-Fi와 Bluetooth를 켜세요.", systemImage: "wifi")
                 Label("iPhone을 잠근 상태로 Mac 가까이에 두세요.", systemImage: "lock.iphone")
+                HStack {
+                    Spacer()
+                    Button("iPhone 미러링 열기", action: openIPhoneMirroring)
+                        .buttonStyle(.borderedProminent)
+                }
             }
             Section("잠금 및 인증") {
                 Text("처음 연결할 때 macOS에서 요청하면 iPhone에서 직접 암호를 입력하세요. 연결된 뒤에는 iPhone이 잠긴 상태로 유지돼요.")
@@ -302,12 +298,6 @@ struct Dashboard: View {
 
     private var connection: some View {
         Form {
-            if mirror.waitingForUnlock {
-                Section("휴대전화 잠금 해제") {
-                    Label("휴대전화가 잠겨 있어요.", systemImage: "lock")
-                    hint("폰에서 직접 풀거나 ‘잠금 입력 도움’을 열어보세요. 잠금이 풀리면 폰 화면만 꺼져요.")
-                }
-            }
             Section("휴대전화 연결") {
                 if mirror.devices.count == 1, let phone = mirror.devices.first,
                    phone.id == mirror.selected {
@@ -319,6 +309,7 @@ struct Dashboard: View {
                             Text(item.modelName).tag(item.id)
                         }
                     }
+                    .disabled(mirror.running || mirror.busy)
                 } else if mirror.discoveredEndpoints.count == 1 {
                     Label("Wi-Fi 기기를 찾았어요.", systemImage: "wifi")
                     hint("이전에 페어링한 휴대전화라면 미러링 시작을 누르세요.")
@@ -326,10 +317,15 @@ struct Dashboard: View {
                     Label("USB 케이블로 연결하거나 Wi-Fi를 설정하세요.", systemImage: "iphone")
                     hint("USB로 처음 연결하면 폰에서 USB 디버깅 허용을 눌러주세요.")
                 }
-                Button("기기 새로고침") { Task { await mirror.refresh() } }
-                    .disabled(mirror.busy || mirror.running)
+                connectionActions
             }
 
+            if mirror.waitingForUnlock {
+                Section("휴대전화 잠금 해제") {
+                    Label("휴대전화가 잠겨 있어요.", systemImage: "lock")
+                    hint("폰에서 직접 풀거나 ‘잠금 입력 도움’을 열어보세요. 잠금이 풀리면 폰 화면만 꺼져요.")
+                }
+            }
             if !mirror.running {
                 Section {
                     DisclosureGroup("처음 Wi-Fi로 연결", isExpanded: $form.wirelessExpanded) {
@@ -372,6 +368,32 @@ struct Dashboard: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var connectionActions: some View {
+        HStack(spacing: 8) {
+            if mirror.running {
+                if mirror.ready {
+                    Button("잠금 입력 도움") { form.showUnlockHelp.toggle() }
+                        .popover(isPresented: $form.showUnlockHelp) { unlockHelp }
+                    Button(mirror.displayOffRequested || mirror.waitingForUnlock ? "폰 화면 켜기" : "폰 화면 끄기") {
+                        mirror.setPhoneDisplay(on: mirror.displayOffRequested || mirror.waitingForUnlock)
+                    }
+                } else {
+                    Button("폰 화면 켜기", action: mirror.wakePhoneDisplay)
+                }
+                Spacer(minLength: 8)
+                Button("미러링 종료", role: .destructive, action: mirror.stop)
+            } else {
+                Button("기기 새로고침") { Task { await mirror.refresh() } }
+                    .disabled(mirror.busy)
+                Spacer(minLength: 8)
+                Button("미러링 시작", action: start)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(mirror.busy || (!hasSelectedDevice && quickAddress == nil))
+            }
+        }
+        .buttonStyle(.bordered)
     }
 
     private var manualWiFi: some View {
@@ -435,6 +457,15 @@ struct Dashboard: View {
                 hint("다음 미러링부터 적용돼요. macOS가 F18을 먼저 처리하면 미러링 창에서 Shift + 스페이스로 전환할 수 있어요.")
             }
         }.formStyle(.grouped)
+    }
+
+    private var appSettings: some View {
+        VStack(spacing: 0) {
+            profiles
+            if mirror.running {
+                statusBar()
+            }
+        }
     }
 
     private var profiles: some View {
