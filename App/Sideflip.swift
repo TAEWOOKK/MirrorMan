@@ -1,5 +1,6 @@
 import SwiftUI
 
+#if !SIDEFLIP_DOCS
 @main
 struct SideflipApp: App {
     @StateObject private var mirror = MirrorSession()
@@ -15,8 +16,14 @@ struct SideflipApp: App {
     }
 }
 
+#endif
+
 final class ConnectionForm: ObservableObject {
-    @Published var tab = "connection"
+    @Published var tab: String
+
+    init(tab: String = "connection") {
+        self.tab = tab
+    }
     @Published var pairAddress = ""
     @Published var code = ""
     @Published var address = ""
@@ -24,7 +31,7 @@ final class ConnectionForm: ObservableObject {
 
 struct Dashboard: View {
     @ObservedObject var mirror: MirrorSession
-    @StateObject private var form = ConnectionForm()
+    @StateObject private var form: ConnectionForm
     @AppStorage("videoQuality") private var quality = VideoQuality.balanced
     @AppStorage("mirrorAudio") private var audio = true
     @AppStorage("width") private var width = 328.0
@@ -39,6 +46,11 @@ struct Dashboard: View {
     @AppStorage("bluetooth") private var bluetooth = ""
     @AppStorage("kakaoAway") private var kakaoAway = false
     private let accent = Color(red: 0.19, green: 0.40, blue: 0.85)
+
+    init(mirror: MirrorSession, initialTab: String = "connection") {
+        self.mirror = mirror
+        _form = StateObject(wrappedValue: ConnectionForm(tab: initialTab))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -60,13 +72,8 @@ struct Dashboard: View {
             }
             .padding(.horizontal, 24).padding(.vertical, 16)
             Divider()
-            TabView(selection: $form.tab) {
-                connection.tabItem { Label("연결", systemImage: "link") }.tag("connection")
-                display.tabItem { Label("미러링 창", systemImage: "macwindow") }.tag("display")
-                keys.tabItem { Label("키보드와 마우스", systemImage: "keyboard") }.tag("keys")
-                profiles.tabItem { Label("앱별 설정", systemImage: "square.grid.2x2") }.tag("apps")
-            }
-            .padding(.horizontal, 20).padding(.vertical, 12)
+            settingsContent
+                .padding(.horizontal, 20).padding(.vertical, 12)
             Divider()
             HStack(spacing: 10) {
                 if mirror.busy || (mirror.running && !mirror.ready) {
@@ -85,10 +92,34 @@ struct Dashboard: View {
         .tint(accent)
         .task {
             mirror.foregroundProtection = kakaoAway
+            #if !SIDEFLIP_DOCS
             await mirror.refresh()
+            #endif
         }
         .onChange(of: opacity) { _, value in mirror.setOpacity(value) }
         .onChange(of: kakaoAway) { _, value in mirror.foregroundProtection = value }
+    }
+
+    @ViewBuilder
+    private var settingsContent: some View {
+        #if SIDEFLIP_DOCS
+        // Inactive offscreen macOS tab bars cannot be rasterized reliably.
+        // Render the real settings pane with its title for the README.
+        VStack(alignment: .leading, spacing: 4) {
+            Label(form.tab == "keys" ? "키보드와 마우스" : "미러링 창",
+                  systemImage: form.tab == "keys" ? "keyboard" : "macwindow")
+                .font(.headline)
+                .padding(.horizontal, 8).padding(.top, 4)
+            if form.tab == "keys" { keys } else { display }
+        }
+        #else
+        TabView(selection: $form.tab) {
+            connection.tabItem { Label("연결", systemImage: "link") }.tag("connection")
+            display.tabItem { Label("미러링 창", systemImage: "macwindow") }.tag("display")
+            keys.tabItem { Label("키보드와 마우스", systemImage: "keyboard") }.tag("keys")
+            profiles.tabItem { Label("앱별 설정", systemImage: "square.grid.2x2") }.tag("apps")
+        }
+        #endif
     }
 
     private var connection: some View {

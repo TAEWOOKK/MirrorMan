@@ -1,6 +1,12 @@
 # Sideflip
 
-Sideflip은 Android 화면을 Mac에서 열고 키보드와 마우스로 조작하는 macOS 앱입니다. USB나 Android 무선 디버깅으로 연결할 수 있습니다.
+**작은 창으로 띄우고, Mac 키보드와 마우스로 Android를 조작하세요.**
+
+Sideflip은 Android 화면을 Mac에 띄우는 앱입니다. USB나 Wi-Fi로 연결하고, 창을 왼쪽 아래에 두거나 불투명도를 실시간으로 낮춰 다른 작업과 함께 쓸 수 있습니다. 작은 창에서는 전송 품질을 낮춰 Wi-Fi 부담을 줄일 수 있습니다.
+
+![Sideflip의 미러링 창 설정과 예시 할 일 목록이 열린 가상 Android 화면](docs/images/sideflip-demo.png)
+
+위 이미지는 실제 Sideflip 설정 UI 옆에 가상 폰 화면을 배치한 데모입니다.
 
 ## 설치와 사용
 
@@ -18,8 +24,20 @@ Sideflip은 Android 화면을 Mac에서 열고 키보드와 마우스로 조작�
 
 - **미러링 창** — 시작 너비, 왼쪽 아래 배치, 불투명도, 항상 위 표시 및 폰 화면 끄기를 선택합니다. 불투명도는 열린 창에 즉시 적용됩니다. 크기와 위치는 다음 미러링에 적용됩니다.
 - **전송 성능** — 기본 균형 모드는 긴 변 1,152픽셀, 최대 60fps, 3Mbps입니다. Wi-Fi 절약은 960픽셀, 최대 45fps, 2Mbps입니다. 소리 전송도 끌 수 있습니다.
-- **키보드와 마우스** — Command를 Android Control로 보내거나, F18을 Shift + 스페이스로 바꾸거나, Esc와 마우스 옆 버튼을 뒤로 가기로 설정합니다. 시스템이 F18을 먼저 가져가면 Shift + 스페이스로 전환할 수 있습니다.
 - **앱별 설정** — 카카오톡을 열거나 미러링 창이 포커스를 잃으면 전면의 카카오톡을 홈 화면 뒤로 보냅니다. 읽음 상태를 제어하지는 않으며, 전환 직전에 도착한 메시지가 읽힐 수 있습니다.
+
+## 키보드와 마우스
+
+![Sideflip의 키보드와 마우스 탭에 표시된 네 가지 옵션](docs/images/sideflip-keyboard.png)
+
+| 입력 | 미러링 창에서 하는 일 |
+| --- | --- |
+| 마우스 옆 버튼 | 네 번째 버튼을 Android 뒤로 가기로 사용 |
+| Command | Android의 Control로 전달. 글자 선택, 복사, 붙여넣기 같은 편집 단축키에 사용 |
+| F18 | Shift + 스페이스를 보내 한영 전환. macOS에서 F18을 먼저 처리하면 Shift + 스페이스를 사용 |
+| Esc | Android 뒤로 가기. 채팅방에서 키보드가 열려 있으면 첫 입력으로 키보드가 닫힐 수 있음 |
+
+각 옵션은 다음 미러링을 시작할 때 적용됩니다.
 
 ## DMG 빌드
 
@@ -28,6 +46,8 @@ Xcode Command Line Tools와 `brew install scrcpy meson ninja pkgconf`가 필요�
 ```sh
 scripts/build-dmg.sh
 ```
+
+README 이미지는 Android 연결 없이 `scripts/render-readme.sh`로 다시 만들 수 있습니다.
 
 앱별 동작은 `App/Session.swift`의 `AppProfile`에 추가할 수 있습니다. scrcpy 관련 라이선스는 [Engine/LICENSE-scrcpy](Engine/LICENSE-scrcpy)를 참고하세요.
 
