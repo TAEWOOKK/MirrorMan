@@ -39,6 +39,7 @@ struct Dashboard: View {
     @AppStorage("mirrorAudio") private var audio = true
     @AppStorage("width") private var width = 328.0
     @AppStorage("placement") private var placement = "bottom"
+    @AppStorage("autoPatternGuide") private var autoPatternGuide = false
     @AppStorage("patternCenter") private var patternCenter = 0.60
     @AppStorage("patternGap") private var patternGap = 0.27
     @AppStorage("opacity") private var opacity = 1.0
@@ -123,6 +124,11 @@ struct Dashboard: View {
             await mirror.refresh()
             #endif
         }
+        .onChange(of: mirror.ready) { _, _ in
+            updateGuide()
+            mirror.watchForPatternPrompt(enabled: autoPatternGuide)
+        }
+        .onChange(of: autoPatternGuide) { _, enabled in mirror.watchForPatternPrompt(enabled: enabled) }
         .onChange(of: patternCenter) { _, _ in updateGuide() }
         .onChange(of: patternGap) { _, _ in updateGuide() }
         .onChange(of: opacity) { _, value in mirror.setOpacity(value) }
@@ -193,8 +199,12 @@ struct Dashboard: View {
             Text("잠금 입력 도움").font(.headline)
             Text("폰에서 패턴 입력 화면을 연 다음, 미러링 창의 점을 폰의 점에 맞추세요. 창에서 마우스를 누른 채 패턴을 그리면 입력이 Android로 전달돼요.")
                 .fixedSize(horizontal: false, vertical: true)
+            Toggle("패턴 입력 화면에서 자동으로 표시", isOn: $autoPatternGuide)
+            Text("패턴으로 잠그는 갤럭시에서 켜세요. 기기가 잠금 입력 화면의 상태를 알려주면 가이드를 띄워요.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if mirror.guideVisible {
-                Button("패턴 가이드 닫기") { mirror.hidePatternGuide() }
+                Button("패턴 가이드 닫기") { mirror.hidePatternGuide(manual: true) }
             } else {
                 Button("패턴 가이드 표시") {
                     Task {

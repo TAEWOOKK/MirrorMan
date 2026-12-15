@@ -27,7 +27,7 @@
  #include <string.h>
  #include <SDL3/SDL.h>
  
-@@ -276,6 +279,37 @@
+@@ -276,6 +279,39 @@
                           &screen->rect);
  }
  
@@ -45,7 +45,9 @@
 +    SDL_FRect rect = screen->rect;
 +    float gap = rect.w * screen->sideflip_guide_gap;
 +    float center_x = rect.x + rect.w / 2;
-+    float center_y = rect.y + rect.h * screen->sideflip_guide_center;
++    float offset = (screen->sideflip_guide_center - .50f) * (2520.f / 1080.f) * rect.w;
++    float center_y = SDL_clamp(rect.y + rect.h / 2 + offset,
++                               rect.y + gap + 10, rect.y + rect.h - gap - 10);
 +    int radius = SDL_max(4, (int) (rect.w * .027f));
 +
 +    SDL_SetRenderDrawColor(renderer, 18, 25, 40, 255);
@@ -65,17 +67,18 @@
  // render the texture to the renderer
  //
  // Set the update_content_rect flag if the window or content size may have
-@@ -351,6 +385,9 @@
+@@ -351,6 +387,10 @@
      }
  
  end:
-+    if (screen->sideflip_guide_visible && !screen->disconnected) {
++    if (screen->sideflip_guide_visible && !screen->disconnected
++            && screen->rect.h > screen->rect.w) {
 +        sideflip_render_guide(screen);
 +    }
      sc_sdl_render_present(renderer);
  }
  
-@@ -530,6 +567,10 @@
+@@ -530,6 +570,10 @@
  bool
  sc_screen_init(struct sc_screen *screen,
                 const struct sc_screen_params *params) {
@@ -86,7 +89,7 @@
      screen->controller = params->controller;
  
      screen->resize_pending = false;
-@@ -859,6 +900,9 @@
+@@ -859,6 +903,9 @@
  
  void
  sc_screen_destroy(struct sc_screen *screen) {
@@ -96,7 +99,7 @@
  #ifndef NDEBUG
      assert(!screen->open);
  #endif
-@@ -1219,9 +1263,101 @@
+@@ -1219,9 +1266,101 @@
      (void) ok; // ignore failure
  }
  
@@ -198,7 +201,7 @@
          case SC_EVENT_OPEN_WINDOW: {
              struct sc_size *size = event->user.data1;
              assert(size);
-@@ -1230,7 +1366,14 @@
+@@ -1230,7 +1369,14 @@
              free(size);
              screen->content_size = get_oriented_size(screen->frame_size,
                                                       screen->orientation);
@@ -213,7 +216,7 @@
  
              if (sc_screen_is_relative_mode(screen)) {
                  // Capture mouse on start
-@@ -1248,6 +1391,12 @@
+@@ -1248,6 +1394,12 @@
              }
              return true;
          }

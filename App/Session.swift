@@ -97,6 +97,20 @@ enum Bridge {
         return currentUser[state].last == "1"
     }
 
+    static func credentialPromptVisible(_ output: String) -> Bool? {
+        let prefix = "mPrimaryBouncerFullyShown="
+        let states = output.split(separator: "\n").compactMap { line -> Bool? in
+            let field = line.trimmingCharacters(in: .whitespaces)
+            guard field.hasPrefix(prefix) else { return nil }
+            switch field.dropFirst(prefix.count) {
+            case "true": return true
+            case "false": return false
+            default: return nil
+            }
+        }
+        return states.isEmpty ? nil : states.contains(true)
+    }
+
     static func wirelessEndpoints(_ output: String) -> [String] {
         let endpoints = output.split(separator: "\n").compactMap { line -> String? in
             let fields = line.split(whereSeparator: \.isWhitespace)
@@ -205,6 +219,11 @@ final class MirrorSession: ObservableObject {
     private var guideFile: URL?
     private var guideRevision = 0
     private var guideWatch: Task<Void, Never>?
+    private var automaticGuideWatch: Task<Void, Never>?
+    private var automaticGuideVisible = false
+    private var suppressGuideUntilPromptCloses = false
+    private var guideCenter = 0.60
+    private var guideGap = 0.27
     private var initialScreenOff = false
     private var unlockTask: Task<Void, Never>?
 
@@ -500,7 +519,7 @@ final class MirrorSession: ObservableObject {
                     return
                 case true?:
                     waitingForUnlock = true
-                    status = "폰에서 잠금을 풀면 폰 화면을 끌게요."
+                    if !guideVisible { status = "폰에서 잠금을 풀면 폰 화면을 끌게요." }
                 case nil:
                     waitingForUnlock = false
                     status = "폰의 잠금 상태를 확인하지 못했어요. 잠금을 푼 뒤 화면 끄기를 다시 눌러주세요."
@@ -536,6 +555,7 @@ final class MirrorSession: ObservableObject {
             return
         }
         guard writeGuide(visible: true, center: center, gap: gap) else { return }
+        automaticGuideVisible = false
         status = "미러링 창의 점을 따라 드래그하세요."
         guideWatch?.cancel()
         guideWatch = Task {
@@ -559,12 +579,55 @@ final class MirrorSession: ObservableObject {
         }
     }
 
+    func watchForPatternPrompt(enabled: Bool) {
+        automaticGuideWatch?.cancel()
+        guard enabled, ready, let adb = Bridge.adb, let child = process else {
+            if automaticGuideVisible { hidePatternGuide() }
+            return
+        }
+        let target = device
+        automaticGuideWatch = Task {
+            while !Task.isCancelled && process === child {
+                let lock = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"], timeout: 3)
+                guard !Task.isCancelled, process === child else { return }
+                let locked = Bridge.lockedUser(lock)
+                var visible: Bool?
+                if locked == true {
+                    let prompt = await Bridge.run(adb, [
+                        "-s", target, "shell", "dumpsys", "activity", "service",
+                        "com.android.systemui/.SystemUIService", "KeyguardSecUpdateMonitorImpl"
+                    ], timeout: 3)
+                    guard !Task.isCancelled, process === child else { return }
+                    visible = Bridge.credentialPromptVisible(prompt)
+                }
+                if visible == true {
+                    if !guideVisible && !suppressGuideUntilPromptCloses
+                        && writeGuide(visible: true, center: guideCenter, gap: guideGap) {
+                        automaticGuideVisible = true
+                        status = "패턴 입력 화면을 감지했어요. 미러링 창에서 패턴을 그리세요."
+                    }
+                } else {
+                    if automaticGuideVisible {
+                        hidePatternGuide()
+                        status = locked == true ? "휴대전화 잠금 대기 중" : "미러링 중"
+                    }
+                    if visible == false || locked == false { suppressGuideUntilPromptCloses = false }
+                }
+                try? await Task.sleep(for: locked == true ? .milliseconds(600) : .seconds(2))
+            }
+        }
+    }
+
     func updatePatternGuide(center: Double, gap: Double) {
+        guideCenter = center
+        guideGap = gap
         if guideVisible { _ = writeGuide(visible: true, center: center, gap: gap) }
     }
 
-    func hidePatternGuide() {
+    func hidePatternGuide(manual: Bool = false) {
         guideWatch?.cancel()
+        automaticGuideVisible = false
+        if manual { suppressGuideUntilPromptCloses = true }
         if guideVisible { _ = writeGuide(visible: false, center: 0.60, gap: 0.27) }
     }
 
@@ -585,6 +648,9 @@ final class MirrorSession: ObservableObject {
 
     private func clearDisplayState() {
         guideWatch?.cancel()
+        automaticGuideWatch?.cancel()
+        automaticGuideVisible = false
+        suppressGuideUntilPromptCloses = false
         if let guideFile { try? FileManager.default.removeItem(at: guideFile) }
         guideFile = nil
         guideVisible = false
@@ -597,6 +663,7 @@ final class MirrorSession: ObservableObject {
 
     func stop() {
         guideWatch?.cancel()
+        automaticGuideWatch?.cancel()
         unlockTask?.cancel()
         blurTask?.cancel()
         process?.terminate()
