@@ -41,10 +41,13 @@ enum AppProfile: String, CaseIterable {
     var title: String { "카카오톡" }
 
     func isForeground(in activities: String) -> Bool {
-        activities.split(separator: "\n").contains {
-            ($0.contains("mResumedActivity:") || $0.contains("topResumedActivity="))
-                && $0.contains(" \(rawValue)/")
+        let lines = activities.split(separator: "\n")
+        // The top-resumed activity identifies the foreground app in split-screen.
+        if let top = lines.first(where: { $0.contains("topResumedActivity=") }) {
+            return top.contains(" \(rawValue)/")
         }
+        let resumed = lines.filter { $0.contains("mResumedActivity:") }
+        return resumed.count == 1 && resumed[0].contains(" \(rawValue)/")
     }
 
     var launchArguments: [String] {
@@ -61,7 +64,7 @@ enum Bridge {
             .map { URL(fileURLWithPath: $0) }
     }
 
-    static func run(_ url: URL, _ args: [String], input: String? = nil, timeout: Double = 10) async -> String {
+    static func run(_ url: URL, _ args: [String], input: String? = nil, timeout: Double = 10, requireSuccess: Bool = false) async -> String {
         await Task.detached {
             let process = Process()
             let output = Pipe()
@@ -82,6 +85,7 @@ enum Bridge {
                 }
                 let data = output.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
+                if requireSuccess && process.terminationStatus != 0 { return "" }
                 return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             } catch {
                 return error.localizedDescription
@@ -217,6 +221,8 @@ final class MirrorSession: ObservableObject {
     private var powerFile: URL?
     private var powerRevision = 0
     private var guideFile: URL?
+    private var kakaoEnterFile: URL?
+    private var kakaoEnterPending: UInt64?
     private var guideRevision = 0
     private var guideWatch: Task<Void, Never>?
     private var automaticGuideWatch: Task<Void, Never>?
@@ -324,7 +330,7 @@ final class MirrorSession: ObservableObject {
 
     func start(width: Int, placement: String, opacity: Double, screenOff: Bool,
                top: Bool, mouseBack: Bool, command: Bool, hangul: Bool, escape: Bool,
-               bluetooth: String, quality: VideoQuality, audio: Bool) async {
+               bluetooth: String, quality: VideoQuality, audio: Bool, kakaoEnter: Bool) async {
         guard !running, !busy, let adb = Bridge.adb, !selected.isEmpty else { return }
         busy = true
         defer { busy = false }
@@ -392,6 +398,9 @@ final class MirrorSession: ObservableObject {
         let guideFile = opacityFile.appendingPathExtension("guide")
         self.guideFile = guideFile
         guideRevision = 0
+        let kakaoFile = kakaoEnter ? opacityFile.appendingPathExtension("enter") : nil
+        kakaoEnterFile = kakaoFile
+        env["SIDEFLIP_KAKAO_FILE"] = kakaoFile?.path
         env["SIDEFLIP_GUIDE_FILE"] = guideFile.path
         env["SIDEFLIP_POWER_FILE"] = powerFile.path
         env["SIDEFLIP_OPACITY_FILE"] = opacityFile.path
@@ -460,6 +469,10 @@ final class MirrorSession: ObservableObject {
                 ready = true
                 status = "미러링 중"
                 if initialScreenOff { setPhoneDisplay(on: false) }
+            case let request where request.hasPrefix("SIDEFLIP_ENTER "):
+                if let revision = UInt64(request.dropFirst("SIDEFLIP_ENTER ".count)) {
+                    resolveKakaoEnter(revision: revision)
+                }
             case "SIDEFLIP_FOCUS":
                 isFocused = true
                 blurTask?.cancel()
@@ -481,6 +494,19 @@ final class MirrorSession: ObservableObject {
                     lastOutput = String(line.prefix(260))
                 }
             }
+        }
+    }
+
+    private func resolveKakaoEnter(revision: UInt64) {
+        guard let adb = Bridge.adb, let child = process, let file = kakaoEnterFile else { return }
+        let target = device
+        kakaoEnterPending = revision
+        Task {
+            let active = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "activity", "activities"],
+                                          timeout: 0.4, requireSuccess: true)
+            guard process === child, kakaoEnterFile == file, kakaoEnterPending == revision else { return }
+            let shift = AppProfile.kakaoTalk.isForeground(in: active)
+            try? Data("\(revision) \(shift ? 1 : 0)".utf8).write(to: file, options: .atomic)
         }
     }
 
@@ -647,6 +673,9 @@ final class MirrorSession: ObservableObject {
     }
 
     private func clearDisplayState() {
+        if let kakaoEnterFile { try? FileManager.default.removeItem(at: kakaoEnterFile) }
+        kakaoEnterFile = nil
+        kakaoEnterPending = nil
         guideWatch?.cancel()
         automaticGuideWatch?.cancel()
         automaticGuideVisible = false
