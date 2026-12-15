@@ -26,15 +26,16 @@
  #include <string.h>
  #include <SDL3/SDL.h>
  
-@@ -530,6 +532,7 @@
+@@ -530,6 +532,8 @@
  bool
  sc_screen_init(struct sc_screen *screen,
                 const struct sc_screen_params *params) {
 +    screen->sideflip_opacity_timer = 0;
++    screen->sideflip_power_revision = 0;
      screen->controller = params->controller;
  
      screen->resize_pending = false;
-@@ -859,6 +862,9 @@
+@@ -859,6 +863,9 @@
  
  void
  sc_screen_destroy(struct sc_screen *screen) {
@@ -44,7 +45,7 @@
  #ifndef NDEBUG
      assert(!screen->open);
  #endif
-@@ -1219,9 +1225,47 @@
+@@ -1219,9 +1226,70 @@
      (void) ok; // ignore failure
  }
  
@@ -83,16 +84,39 @@
 +    }
 +}
 +
++static void
++sideflip_update_display_power(struct sc_screen *screen) {
++    const char *path = getenv("SIDEFLIP_POWER_FILE");
++    if (!path || !screen->im.controller || screen->im.camera
++            || screen->disconnected) {
++        return;
++    }
++    FILE *file = fopen(path, "r");
++    if (!file) {
++        return;
++    }
++    unsigned long revision;
++    int on;
++    bool valid = fscanf(file, "%lu %d", &revision, &on) == 2;
++    fclose(file);
++    if (valid && revision > screen->sideflip_power_revision
++            && (on == 0 || on == 1)) {
++        screen->sideflip_power_revision = revision;
++        sc_input_manager_set_display_power(&screen->im, on != 0);
++    }
++}
++
  bool
  sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
      switch (event->type) {
 +        case SC_EVENT_SIDEFLIP_OPACITY:
 +            sideflip_update_opacity(screen->window);
++            sideflip_update_display_power(screen);
 +            return true;
          case SC_EVENT_OPEN_WINDOW: {
              struct sc_size *size = event->user.data1;
              assert(size);
-@@ -1230,7 +1274,14 @@
+@@ -1230,7 +1298,14 @@
              free(size);
              screen->content_size = get_oriented_size(screen->frame_size,
                                                       screen->orientation);
@@ -107,7 +131,7 @@
  
              if (sc_screen_is_relative_mode(screen)) {
                  // Capture mouse on start
-@@ -1248,6 +1299,12 @@
+@@ -1248,6 +1323,12 @@
              }
              return true;
          }
@@ -122,11 +146,12 @@
              return true;
 --- a/app/src/screen.h
 +++ b/app/src/screen.h
-@@ -29,6 +29,7 @@
+@@ -29,6 +29,8 @@
  #endif
  
  struct sc_screen {
 +    SDL_TimerID sideflip_opacity_timer;
++    unsigned long sideflip_power_revision;
      struct sc_frame_sink frame_sink; // frame sink trait
  
  #ifndef NDEBUG
@@ -142,6 +167,17 @@
      SC_EVENT_SERVER_CONNECTED,
 --- a/app/src/input_manager.c
 +++ b/app/src/input_manager.c
+@@ -209,8 +209,8 @@
+     return true;
+ }
+ 
+-static void
+-set_display_power(struct sc_input_manager *im, bool on) {
++void
++sc_input_manager_set_display_power(struct sc_input_manager *im, bool on) {
+     assert(im->controller && !im->camera);
+ 
+     struct sc_control_msg msg;
 @@ -422,6 +422,52 @@
      bool video = im->screen->video;
      bool disconnected = im->disconnected;
@@ -195,3 +231,24 @@
      SDL_Keycode sdl_keycode = event->key;
      uint16_t mod = sc_sdl_mod_normalize(event->mod);
      bool down = event->type == SDL_EVENT_KEY_DOWN;
+@@ -585,7 +631,7 @@
+                 case SDLK_O:
+                     if (control && !repeat && down && !paused) {
+                         bool on = shift;
+-                        set_display_power(im, on);
++                        sc_input_manager_set_display_power(im, on);
+                     }
+                     return;
+                 case SDLK_DOWN:
+--- a/app/src/input_manager.h
++++ b/app/src/input_manager.h
+@@ -70,6 +70,9 @@
+                       const struct sc_input_manager_params *params);
+ 
+ void
++sc_input_manager_set_display_power(struct sc_input_manager *im, bool on);
++
++void
+ sc_input_manager_handle_event(struct sc_input_manager *im,
+                               const SDL_Event *event);
+ 

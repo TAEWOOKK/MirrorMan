@@ -1,2 +1,2 @@
-Engine/sideflip.patch whitespace=-blank-at-eol
+Engine/sideflip.patch whitespace=-blank-at-eol,-blank-at-eof
 Engine/LICENSE-scrcpy whitespace=-blank-at-eof

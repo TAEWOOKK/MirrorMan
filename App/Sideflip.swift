@@ -63,6 +63,11 @@ struct Dashboard: View {
                 }
                 Spacer()
                 if mirror.running {
+                    if mirror.ready {
+                        Button(mirror.displayOffRequested || mirror.waitingForUnlock ? "폰 화면 켜기" : "폰 화면 끄기") {
+                            mirror.setPhoneDisplay(on: mirror.displayOffRequested || mirror.waitingForUnlock)
+                        }
+                    }
                     Button("미러링 종료", role: .destructive, action: mirror.stop)
                 } else {
                     Button("미러링 시작", action: start)
@@ -124,57 +129,85 @@ struct Dashboard: View {
 
     private var connection: some View {
         Form {
-            Section("연결된 기기") {
+            if mirror.waitingForUnlock {
+                Section("휴대전화 잠금 해제") {
+                    Label("패턴은 휴대전화에서 직접 입력하세요.", systemImage: "lock")
+                    hint("미러링 창에는 보호된 패턴 화면이 표시되지 않아요. 잠금 해제 후에는 폰 화면만 꺼져요.")
+                }
+            }
+            Section("휴대전화 연결") {
                 if mirror.devices.count == 1, let phone = mirror.devices.first,
                    phone.id == mirror.selected {
                     LabeledContent("휴대전화", value: phone.modelName)
-                } else {
+                } else if !mirror.devices.isEmpty {
                     Picker("휴대전화", selection: $mirror.selected) {
                         Text("선택하세요").tag("")
                         ForEach(mirror.devices) { item in
                             Text(item.modelName).tag(item.id)
                         }
                     }
+                } else if mirror.discoveredEndpoints.count == 1 {
+                    Label("Wi-Fi 기기를 찾았어요.", systemImage: "wifi")
+                    hint("이전에 페어링한 휴대전화라면 미러링 시작을 누르세요.")
+                } else {
+                    Label("USB 케이블로 연결하거나 Wi-Fi를 설정하세요.", systemImage: "iphone")
+                    hint("USB로 처음 연결하면 폰에서 USB 디버깅 허용을 눌러주세요.")
                 }
-                HStack {
-                    Button("기기 새로고침") { Task { await mirror.refresh() } }
-                    if mirror.devices.isEmpty {
+                Button("기기 새로고침") { Task { await mirror.refresh() } }
+                    .disabled(mirror.busy || mirror.running)
+            }
+
+            if !mirror.running {
+                Section {
+                    DisclosureGroup("처음 Wi-Fi로 연결") {
+                        hint("휴대전화와 Mac을 같은 Wi-Fi에 연결하세요. 폰의 설정 → 개발자 옵션 → 무선 디버깅을 열어주세요.")
+                        LabeledContent("1. 이 Mac과 페어링") {
+                            Text("폰에서 ‘페어링 코드로 기기 페어링’을 열어주세요.")
+                        }
+                        TextField("페어링 주소", text: $form.pairAddress, prompt: Text("192.168.0.10:37001"))
+                        SecureField("페어링 코드", text: $form.code)
+                        Button("이 Mac과 페어링") {
+                            let temporaryCode = form.code
+                            form.code = ""
+                            Task { await mirror.wireless(form.pairAddress.trimmingCharacters(in: .whitespaces), code: temporaryCode) }
+                        }.disabled(form.pairAddress.isEmpty || form.code.isEmpty)
+                        LabeledContent("2. 휴대전화 연결") {
+                            Text("무선 디버깅 첫 화면의 IP 주소와 포트를 입력하세요.")
+                        }
+                        manualWiFi
+                    }
+                }
+                Section {
+                    DisclosureGroup("고급 연결 설정") {
+                        TextField("블루투스 주소 (선택)", text: $bluetooth, prompt: Text("00:11:22:33:44:55"))
+                        hint("주소를 지정하면 등록한 블루투스 기기가 연결돼 있을 때만 시작해요.")
+                        if !mirror.discoveredEndpoints.isEmpty {
+                            Picker("검색된 무선 주소", selection: Binding(
+                                get: { mirror.discoveredEndpoints.contains(form.address) ? form.address : "" },
+                                set: { form.address = $0 }
+                            )) {
+                                Text("주소 선택").tag("")
+                                ForEach(mirror.discoveredEndpoints, id: \.self) { Text($0).tag($0) }
+                            }
+                        }
+                        manualWiFi
                         Button("연결 복구") { Task { await mirror.repairConnection() } }
-                            .help("연결된 기기가 없을 때 ADB를 다시 시작하고 기기를 검색합니다.")
+                            .help("활성 기기가 없다면 ADB를 다시 시작하고 검색합니다.")
                     }
                 }
-                TextField("블루투스 주소 (선택)", text: $bluetooth, prompt: Text("00:11:22:33:44:55"))
-                hint("주소를 지정하면 해당 블루투스 기기가 연결된 상태에서만 미러링을 시작해요.")
-            }
-            Section("Wi-Fi 페어링") {
-                TextField("페어링 주소", text: $form.pairAddress, prompt: Text("192.168.0.10:37001"))
-                SecureField("페어링 코드", text: $form.code)
-                Button("이 Mac과 페어링") {
-                    let temporaryCode = form.code
-                    form.code = ""
-                    Task { await mirror.wireless(form.pairAddress.trimmingCharacters(in: .whitespaces), code: temporaryCode) }
-                }.disabled(form.pairAddress.isEmpty || form.code.isEmpty)
-                hint("폰의 개발자 옵션 → 무선 디버깅 → 페어링 코드로 기기 페어링에 표시되는 주소와 코드를 사용하세요.")
-            }
-            Section("Wi-Fi 연결") {
-                if !mirror.discoveredEndpoints.isEmpty {
-                    Picker("검색된 연결 주소", selection: Binding(
-                        get: { mirror.discoveredEndpoints.contains(form.address) ? form.address : "" },
-                        set: { form.address = $0 }
-                    )) {
-                        Text("폰과 일치하는 주소 선택").tag("")
-                        ForEach(mirror.discoveredEndpoints, id: \.self) { Text($0).tag($0) }
-                    }
-                }
-                TextField("연결 주소", text: $form.address, prompt: Text("192.168.0.10:41001"))
-                Button("Wi-Fi로 연결") {
-                    Task { await mirror.wireless(form.address.trimmingCharacters(in: .whitespaces)) }
-                }.disabled(form.address.isEmpty)
-                hint("블루투스나 테더링 연결 뒤에도 폰의 무선 디버깅이 켜져 있어야 해요. 연결 포트가 바뀌면 새 주소를 입력하세요.")
+                .disabled(mirror.busy)
             }
         }
         .formStyle(.grouped)
-        .disabled(mirror.busy || mirror.running)
+    }
+
+    private var manualWiFi: some View {
+        Group {
+            TextField("연결 주소", text: $form.address, prompt: Text("192.168.0.10:41001"))
+            Button("Wi-Fi로 연결") {
+                Task { await mirror.wireless(form.address.trimmingCharacters(in: .whitespaces)) }
+            }.disabled(form.address.isEmpty || mirror.busy)
+        }
     }
 
     private var display: some View {
@@ -189,8 +222,8 @@ struct Dashboard: View {
                     Text("불투명도 · \(Int((opacity * 100).rounded()))%")
                 }
                 Toggle("항상 위에 표시", isOn: $top)
-                Toggle("휴대전화 화면 끄기", isOn: $screenOff)
-                hint("불투명도는 즉시 적용돼요. 크기와 위치는 다음 미러링부터 적용됩니다.")
+                Toggle("잠금 해제 후 휴대전화 화면 끄기", isOn: $screenOff)
+                hint("불투명도는 즉시 적용돼요. 크기, 위치 및 자동 화면 끄기는 다음 미러링부터 적용됩니다.")
             }
             Section("전송 성능") {
                 Picker("영상 품질", selection: $quality) {

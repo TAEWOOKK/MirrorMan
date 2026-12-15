@@ -89,6 +89,14 @@ enum Bridge {
         }.value
     }
 
+    static func lockedUser(_ output: String) -> Bool? {
+        guard let currentUser = output.split(separator: "\n").first(where: { $0.contains("(current):") }),
+              let state = currentUser.range(of: #"\bdeviceLocked=[01]\b"#, options: .regularExpression) else {
+            return nil
+        }
+        return currentUser[state].last == "1"
+    }
+
     static func wirelessEndpoints(_ output: String) -> [String] {
         let endpoints = output.split(separator: "\n").compactMap { line -> String? in
             let fields = line.split(whereSeparator: \.isWhitespace)
@@ -179,6 +187,8 @@ final class MirrorSession: ObservableObject {
     @Published var busy = false
     @Published var running = false
     @Published var ready = false
+    @Published private(set) var waitingForUnlock = false
+    @Published private(set) var displayOffRequested = false
     @Published var foregroundProtection = false
 
     private var process: Process?
@@ -188,6 +198,10 @@ final class MirrorSession: ObservableObject {
     private var pendingOutput = Data()
     private var lastOutput = ""
     private var opacityFile: URL?
+    private var powerFile: URL?
+    private var powerRevision = 0
+    private var initialScreenOff = false
+    private var unlockTask: Task<Void, Never>?
 
     func refresh(report: Bool = true, preferred: String? = nil) async {
         guard let adb = Bridge.adb else {
@@ -329,7 +343,7 @@ final class MirrorSession: ObservableObject {
         }
         args += quality.arguments
         if !audio { args.append("--no-audio") }
-        if screenOff { args.append("--turn-screen-off") }
+        initialScreenOff = screenOff
         if top { args.append("--always-on-top") }
         if mouseBack { args.append("--mouse-bind=bhbn:++++") }
 
@@ -346,6 +360,12 @@ final class MirrorSession: ObservableObject {
             .appendingPathComponent("Sideflip-opacity-\(UUID().uuidString)")
         self.opacityFile = opacityFile
         setOpacity(opacity)
+        let powerFile = opacityFile.appendingPathExtension("power")
+        self.powerFile = powerFile
+        powerRevision = 0
+        waitingForUnlock = false
+        displayOffRequested = false
+        env["SIDEFLIP_POWER_FILE"] = powerFile.path
         env["SIDEFLIP_OPACITY_FILE"] = opacityFile.path
         env["SIDEFLIP_OPACITY"] = String(opacity)
         env["SIDEFLIP_COMMAND"] = command ? "1" : nil
@@ -382,6 +402,8 @@ final class MirrorSession: ObservableObject {
                 child.waitUntilExit()
                 guard process === child else { return }
                 blurTask?.cancel()
+                unlockTask?.cancel()
+                clearDisplayState()
                 try? FileManager.default.removeItem(at: opacityFile)
                 self.opacityFile = nil
                 process = nil
@@ -393,6 +415,7 @@ final class MirrorSession: ObservableObject {
             }
         } catch {
             pipe.fileHandleForReading.readabilityHandler = nil
+            clearDisplayState()
             try? FileManager.default.removeItem(at: opacityFile)
             self.opacityFile = nil
             status = "미러링을 시작할 수 없어요. \(error.localizedDescription)"
@@ -408,6 +431,7 @@ final class MirrorSession: ObservableObject {
             case "SIDEFLIP_READY":
                 ready = true
                 status = "미러링 중"
+                if initialScreenOff { setPhoneDisplay(on: false) }
             case "SIDEFLIP_FOCUS":
                 isFocused = true
                 blurTask?.cancel()
@@ -441,7 +465,67 @@ final class MirrorSession: ObservableObject {
         }
     }
 
-    func stop() { blurTask?.cancel(); process?.terminate() }
+    func setPhoneDisplay(on: Bool) {
+        guard ready, let adb = Bridge.adb, let child = process else { return }
+        if on {
+            sendDisplayRequest(on: true)
+            if waitingForUnlock {
+                Task { _ = await Bridge.run(adb, ["-s", device, "shell", "input", "keyevent", "KEYCODE_WAKEUP"]) }
+            }
+            return
+        }
+
+        unlockTask?.cancel()
+        let target = device
+        unlockTask = Task {
+            for _ in 0..<60 {
+                guard !Task.isCancelled, process === child else { return }
+                let output = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"], timeout: 3)
+                guard !Task.isCancelled, process === child else { return }
+                switch Bridge.lockedUser(output) {
+                case false?:
+                    waitingForUnlock = false
+                    sendDisplayRequest(on: false)
+                    status = "미러링 중"
+                    return
+                case true?:
+                    waitingForUnlock = true
+                    status = "폰에서 잠금을 풀면 폰 화면을 끌게요."
+                case nil:
+                    waitingForUnlock = false
+                    status = "폰의 잠금 상태를 확인하지 못했어요. 잠금을 푼 뒤 화면 끄기를 다시 눌러주세요."
+                    return
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+            waitingForUnlock = false
+            status = "잠금 해제 대기가 끝났어요. 폰 화면 끄기를 다시 누를 수 있어요."
+        }
+    }
+
+    private func sendDisplayRequest(on: Bool) {
+        guard let powerFile else { return }
+        powerRevision += 1
+        do {
+            try Data("\(powerRevision) \(on ? 1 : 0)".utf8).write(to: powerFile, options: .atomic)
+            displayOffRequested = !on
+        } catch {
+            status = "폰 화면 켜기 또는 끄기 요청을 보낼 수 없어요."
+        }
+    }
+
+    private func clearDisplayState() {
+        if let powerFile { try? FileManager.default.removeItem(at: powerFile) }
+        powerFile = nil
+        waitingForUnlock = false
+        displayOffRequested = false
+    }
+
+    func stop() {
+        unlockTask?.cancel()
+        blurTask?.cancel()
+        process?.terminate()
+    }
 
     func open(_ profile: AppProfile) async {
         guard ready, let adb = Bridge.adb else { return }
