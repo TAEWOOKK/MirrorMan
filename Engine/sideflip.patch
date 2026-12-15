@@ -485,10 +485,11 @@
  #include <stdlib.h>
  #include <string.h>
  #include <SDL3/SDL.h>
-@@ -49,6 +50,11 @@
+@@ -49,6 +50,12 @@
      im->next_sequence = 1; // 0 is reserved for SC_SEQUENCE_INVALID
  
      im->disconnected = false;
++    im->sideflip_wake_held = SDL_SCANCODE_UNKNOWN;
 +    im->sideflip_enter_held = false;
 +    im->sideflip_enter_replaying = false;
 +    im->sideflip_enter_revision = 0;
@@ -497,7 +498,7 @@
  }
  
  static void
-@@ -209,8 +215,8 @@
+@@ -209,8 +216,8 @@
      return true;
  }
  
@@ -508,7 +509,7 @@
      assert(im->controller && !im->camera);
  
      struct sc_control_msg msg;
-@@ -412,6 +418,79 @@
+@@ -412,6 +419,118 @@
  
  static void
  sc_input_manager_process_key(struct sc_input_manager *im,
@@ -583,15 +584,59 @@
 +    }
 +}
 +
++static bool
++sideflip_handle_wake_key(struct sc_input_manager *im,
++                         const SDL_KeyboardEvent *event) {
++    if (im->sideflip_wake_held != SDL_SCANCODE_UNKNOWN
++            && im->sideflip_wake_held == event->scancode) {
++        if (event->type == SDL_EVENT_KEY_UP) {
++            im->sideflip_wake_held = SDL_SCANCODE_UNKNOWN;
++        }
++        return true;
++    }
++    if (event->type != SDL_EVENT_KEY_DOWN || event->repeat
++            || event->mod & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT
++                              | SDL_KMOD_ALT | SDL_KMOD_GUI)) {
++        return false;
++    }
++
++    const char *choice = getenv("SIDEFLIP_WAKE_KEY");
++    if (!choice) {
++        return false;
++    }
++    bool wake = (!strcmp(choice, "f6") && event->scancode == SDL_SCANCODE_F6)
++             || (!strcmp(choice, "f8") && event->scancode == SDL_SCANCODE_F8);
++    if (!strcmp(choice, "space") && event->scancode == SDL_SCANCODE_SPACE) {
++        const char *path = getenv("SIDEFLIP_WAKE_LOCK_FILE");
++        FILE *file = path ? fopen(path, "r") : NULL;
++        if (file) {
++            wake = fgetc(file) == '1';
++            fclose(file);
++        }
++    }
++    if (!wake) {
++        return false;
++    }
++    im->sideflip_wake_held = event->scancode;
++    puts("SIDEFLIP_WAKE");
++    fflush(stdout);
++    return true;
++}
++
 +static void
 +sc_input_manager_process_key(struct sc_input_manager *im,
                               const SDL_KeyboardEvent *event) {
      // some key events do not interact with the device, so process the event
      // even if control is disabled
-@@ -422,6 +501,78 @@
+@@ -422,6 +541,83 @@
      bool video = im->screen->video;
      bool disconnected = im->disconnected;
  
++    if (control && !disconnected && !im->camera
++            && sideflip_handle_wake_key(im, event)) {
++        return;
++    }
++
 +    SDL_KeyboardEvent mapped = *event;
 +    bool down_event = event->type == SDL_EVENT_KEY_DOWN;
 +    if (!im->sideflip_enter_replaying && down_event
@@ -667,7 +712,7 @@
      SDL_Keycode sdl_keycode = event->key;
      uint16_t mod = sc_sdl_mod_normalize(event->mod);
      bool down = event->type == SDL_EVENT_KEY_DOWN;
-@@ -585,7 +736,7 @@
+@@ -585,7 +781,7 @@
                  case SDLK_O:
                      if (control && !repeat && down && !paused) {
                          bool on = shift;
@@ -676,7 +721,7 @@
                      }
                      return;
                  case SDLK_DOWN:
-@@ -1181,6 +1332,9 @@
+@@ -1181,6 +1377,9 @@
              break;
          case SDL_EVENT_MOUSE_BUTTON_DOWN:
          case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -688,10 +733,11 @@
          case SDL_EVENT_FINGER_MOTION:
 --- a/app/src/input_manager.h
 +++ b/app/src/input_manager.h
-@@ -16,6 +16,11 @@
+@@ -16,6 +16,12 @@
  #include "trait/mouse_processor.h"
  
  struct sc_input_manager {
++    SDL_Scancode sideflip_wake_held;
 +    bool sideflip_enter_held;
 +    bool sideflip_enter_replaying;
 +    unsigned long sideflip_enter_revision;
@@ -700,7 +746,7 @@
      struct sc_controller *controller;
      struct sc_file_pusher *fp;
      struct sc_screen *screen;
-@@ -70,6 +75,12 @@
+@@ -70,6 +76,12 @@
                        const struct sc_input_manager_params *params);
  
  void

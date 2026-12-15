@@ -45,6 +45,7 @@ struct Dashboard: View {
     @AppStorage("patternGap") private var patternGap = 0.27
     @AppStorage("opacity") private var opacity = 1.0
     @AppStorage("screenOff") private var screenOff = true
+    @AppStorage("phoneWakeKey") private var wakeKey = PhoneWakeKey.space
     @AppStorage("top") private var top = false
     @AppStorage("mouseBack") private var mouseBack = true
     @AppStorage("command") private var command = true
@@ -81,6 +82,8 @@ struct Dashboard: View {
                         Button(mirror.displayOffRequested || mirror.waitingForUnlock ? "폰 화면 켜기" : "폰 화면 끄기") {
                             mirror.setPhoneDisplay(on: mirror.displayOffRequested || mirror.waitingForUnlock)
                         }
+                    } else {
+                        Button("폰 화면 켜기", action: mirror.wakePhoneDisplay)
                     }
                     Button("미러링 종료", role: .destructive, action: mirror.stop)
                 } else {
@@ -345,8 +348,16 @@ struct Dashboard: View {
                     Text("불투명도 · \(Int((opacity * 100).rounded()))%")
                 }
                 Toggle("항상 위에 표시", isOn: $top)
-                Toggle("잠금 해제 후 휴대전화 화면 끄기", isOn: $screenOff)
-                hint("불투명도는 즉시 적용돼요. 크기, 위치 및 자동 화면 끄기는 다음 미러링부터 적용됩니다.")
+                Toggle("미러링 시작 시 폰 화면도 켜기", isOn: Binding(
+                    get: { !screenOff }, set: { screenOff = !$0 }
+                ))
+                Picker("폰 화면 켜기 키", selection: $wakeKey) {
+                    ForEach(PhoneWakeKey.allCases) { key in
+                        Text(key.title).tag(key)
+                    }
+                }
+                hint("기본은 폰 화면을 꺼둬요. 잠겨 있으면 잠금 해제 후 화면을 끕니다. 스페이스바는 잠긴 상태에서만 화면을 켜요.")
+                hint("불투명도는 즉시, 시작 설정과 화면 켜기 키는 다음 미러링부터 적용돼요.")
             }
             Section("전송 성능") {
                 Picker("영상 품질", selection: $quality) {
@@ -499,7 +510,7 @@ struct Dashboard: View {
                                screenOff: screenOff, top: top, mouseBack: mouseBack,
                                command: command, hangul: hangul, escape: escape, bluetooth: bluetooth,
                                quality: quality, audio: audio, kakaoEnter: kakaoEnter,
-                               instagramEnter: instagramEnter)
+                               instagramEnter: instagramEnter, wakeKey: wakeKey)
         }
     }
 }

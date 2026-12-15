@@ -36,6 +36,21 @@ enum VideoQuality: String, CaseIterable, Identifiable {
     }
 }
 
+enum PhoneWakeKey: String, CaseIterable, Identifiable {
+    case space, f6, f8, disabled
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .space: "스페이스바 (잠금 중)"
+        case .f6: "F6"
+        case .f8: "F8"
+        case .disabled: "사용 안 함"
+        }
+    }
+}
+
 enum AppProfile: String, CaseIterable {
     case kakaoTalk = "com.kakao.talk"
     case instagram = "com.instagram.android"
@@ -226,6 +241,9 @@ final class MirrorSession: ObservableObject {
     private var lastOutput = ""
     private var opacityFile: URL?
     private var powerFile: URL?
+    private var wakeLockFile: URL?
+    private var wakeLockWatcher: Task<Void, Never>?
+    private var wakeRequested = false
     private var powerRevision = 0
     private var guideFile: URL?
     private var enterReplyFile: URL?
@@ -342,7 +360,7 @@ final class MirrorSession: ObservableObject {
     func start(width: Int, placement: String, opacity: Double, screenOff: Bool,
                top: Bool, mouseBack: Bool, command: Bool, hangul: Bool, escape: Bool,
                bluetooth: String, quality: VideoQuality, audio: Bool, kakaoEnter: Bool,
-               instagramEnter: Bool) async {
+               instagramEnter: Bool, wakeKey: PhoneWakeKey) async {
         guard !running, !busy, let adb = Bridge.adb, !selected.isEmpty else { return }
         busy = true
         defer { busy = false }
@@ -386,6 +404,7 @@ final class MirrorSession: ObservableObject {
         args += quality.arguments
         if !audio { args.append("--no-audio") }
         initialScreenOff = screenOff
+        if screenOff { args.append("--no-power-on") }
         if top { args.append("--always-on-top") }
         if mouseBack { args.append("--mouse-bind=bhbn:++++") }
 
@@ -404,6 +423,11 @@ final class MirrorSession: ObservableObject {
         setOpacity(opacity)
         let powerFile = opacityFile.appendingPathExtension("power")
         self.powerFile = powerFile
+        let wakeLockFile = wakeKey == .space ? opacityFile.appendingPathExtension("lock") : nil
+        self.wakeLockFile = wakeLockFile
+        wakeRequested = false
+        env["SIDEFLIP_WAKE_KEY"] = wakeKey == .disabled ? nil : wakeKey.rawValue
+        env["SIDEFLIP_WAKE_LOCK_FILE"] = wakeLockFile?.path
         powerRevision = 0
         waitingForUnlock = false
         displayOffRequested = false
@@ -447,6 +471,7 @@ final class MirrorSession: ObservableObject {
                 UserDefaults.standard.set(serial, forKey: "lastMirrorSerial")
             }
             running = true
+            watchWakeLock()
             status = "미러링 화면을 여는 중…"
             Task {
                 for await chunk in stream where process === child { consume(chunk) }
@@ -482,7 +507,9 @@ final class MirrorSession: ObservableObject {
             case "SIDEFLIP_READY":
                 ready = true
                 status = "미러링 중"
-                if initialScreenOff { setPhoneDisplay(on: false) }
+                if initialScreenOff && !wakeRequested { setPhoneDisplay(on: false) }
+            case "SIDEFLIP_WAKE":
+                wakePhoneDisplay()
             case let request where request.hasPrefix("SIDEFLIP_ENTER "):
                 if let revision = UInt64(request.dropFirst("SIDEFLIP_ENTER ".count)) {
                     resolveAppEnter(revision: revision)
@@ -573,13 +600,46 @@ final class MirrorSession: ObservableObject {
         }
     }
 
+    private func watchWakeLock() {
+        wakeLockWatcher?.cancel()
+        guard let wakeLockFile, let adb = Bridge.adb, let child = process else { return }
+        let target = device
+        wakeLockWatcher = Task {
+            var last: Bool?
+            while !Task.isCancelled && process === child {
+                let output = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"],
+                                              timeout: 2, requireSuccess: true)
+                guard !Task.isCancelled, process === child else { return }
+                let locked = Bridge.lockedUser(output) == true
+                if last != locked {
+                    do {
+                        try Data(locked ? [49] : [48]).write(to: wakeLockFile, options: .atomic)
+                        last = locked
+                    } catch {
+                        // A missing state file leaves Space available to Android.
+                        try? FileManager.default.removeItem(at: wakeLockFile)
+                    }
+                }
+                try? await Task.sleep(for: locked ? .milliseconds(450) : .seconds(2))
+            }
+        }
+    }
+
+    func wakePhoneDisplay() {
+        guard running, let adb = Bridge.adb, let child = process else { return }
+        let target = device
+        wakeRequested = true
+        Task {
+            _ = await Bridge.run(adb, ["-s", target, "shell", "input", "keyevent", "KEYCODE_WAKEUP"])
+            guard process === child else { return }
+            if ready { sendDisplayRequest(on: true) }
+        }
+    }
+
     func setPhoneDisplay(on: Bool) {
         guard ready, let adb = Bridge.adb, let child = process else { return }
         if on {
-            sendDisplayRequest(on: true)
-            if waitingForUnlock {
-                Task { _ = await Bridge.run(adb, ["-s", device, "shell", "input", "keyevent", "KEYCODE_WAKEUP"]) }
-            }
+            wakePhoneDisplay()
             return
         }
 
@@ -728,6 +788,10 @@ final class MirrorSession: ObservableObject {
     }
 
     private func clearDisplayState() {
+        wakeLockWatcher?.cancel()
+        if let wakeLockFile { try? FileManager.default.removeItem(at: wakeLockFile) }
+        wakeLockFile = nil
+        wakeRequested = false
         if let enterReplyFile { try? FileManager.default.removeItem(at: enterReplyFile) }
         enterReplyFile = nil
         enterPending = nil
@@ -747,6 +811,7 @@ final class MirrorSession: ObservableObject {
     }
 
     func stop() {
+        wakeLockWatcher?.cancel()
         instagramSendRevision = nil
         guideWatch?.cancel()
         automaticGuideWatch?.cancel()
