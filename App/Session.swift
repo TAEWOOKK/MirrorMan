@@ -14,6 +14,28 @@ struct AndroidDevice: Identifiable, Sendable {
     var wireless: Bool { id.contains(":") || id.hasSuffix("._adb-tls-connect._tcp") }
 }
 
+enum VideoQuality: String, CaseIterable, Identifiable {
+    case balanced, responsive, detailed
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .balanced: "균형"
+        case .responsive: "Wi-Fi 절약"
+        case .detailed: "선명하게"
+        }
+    }
+
+    var arguments: [String] {
+        switch self {
+        case .balanced: ["--max-size=1152", "--max-fps=60", "--video-bit-rate=3M"]
+        case .responsive: ["--max-size=960", "--max-fps=45", "--video-bit-rate=2M"]
+        case .detailed: ["--max-size=1920", "--max-fps=60", "--video-bit-rate=6M"]
+        }
+    }
+}
+
 enum AppProfile: String, CaseIterable {
     case kakaoTalk = "com.kakao.talk"
     var title: String { "카카오톡" }
@@ -264,7 +286,7 @@ final class MirrorSession: ObservableObject {
 
     func start(width: Int, placement: String, opacity: Double, screenOff: Bool,
                top: Bool, mouseBack: Bool, command: Bool, hangul: Bool, escape: Bool,
-               bluetooth: String) async {
+               bluetooth: String, quality: VideoQuality, audio: Bool) async {
         guard !running, !busy, let adb = Bridge.adb, !selected.isEmpty else { return }
         busy = true
         defer { busy = false }
@@ -305,6 +327,8 @@ final class MirrorSession: ObservableObject {
                         screen.frame.maxY - usable.minY - Double(safeWidth) * aspect - 50)
             args += ["--window-x=\(Int(usable.minX) + 12)", "--window-y=\(Int(y))"]
         }
+        args += quality.arguments
+        if !audio { args.append("--no-audio") }
         if screenOff { args.append("--turn-screen-off") }
         if top { args.append("--always-on-top") }
         if mouseBack { args.append("--mouse-bind=bhbn:++++") }

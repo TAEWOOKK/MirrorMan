@@ -25,6 +25,8 @@ final class ConnectionForm: ObservableObject {
 struct Dashboard: View {
     @ObservedObject var mirror: MirrorSession
     @StateObject private var form = ConnectionForm()
+    @AppStorage("videoQuality") private var quality = VideoQuality.balanced
+    @AppStorage("mirrorAudio") private var audio = true
     @AppStorage("width") private var width = 328.0
     @AppStorage("placement") private var placement = "bottom"
     @AppStorage("opacity") private var opacity = 1.0
@@ -159,6 +161,15 @@ struct Dashboard: View {
                 Toggle("휴대전화 화면 끄기", isOn: $screenOff)
                 hint("불투명도는 즉시 적용돼요. 크기와 위치는 다음 미러링부터 적용됩니다.")
             }
+            Section("전송 성능") {
+                Picker("영상 품질", selection: $quality) {
+                    ForEach(VideoQuality.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                Toggle("휴대전화 소리를 Mac에서 재생", isOn: $audio)
+                hint("Wi-Fi 영상이 끊기면 ‘Wi-Fi 절약’을 써보세요. 영상 품질과 소리는 다음 미러링부터 적용돼요.")
+            }
         }.formStyle(.grouped)
     }
 
@@ -212,7 +223,8 @@ struct Dashboard: View {
             }
             await mirror.start(width: Int(width), placement: placement, opacity: opacity,
                                screenOff: screenOff, top: top, mouseBack: mouseBack,
-                               command: command, hangul: hangul, escape: escape, bluetooth: bluetooth)
+                               command: command, hangul: hangul, escape: escape, bluetooth: bluetooth,
+                               quality: quality, audio: audio)
         }
     }
 }
