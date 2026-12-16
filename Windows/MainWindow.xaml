@@ -1,0 +1,93 @@
+<Window x:Class="MirrorMan.Windows.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="MirrorMan" Icon="Brand.png"
+        Width="760" Height="620" MinWidth="570" MinHeight="460" Background="#171717"
+        Foreground="{StaticResource Ink}" FontFamily="Segoe UI" FontSize="14">
+  <DockPanel Margin="20">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+      <Image Source="Brand.png" Width="32" Height="32" Margin="0,0,9,0" DockPanel.Dock="Left"/>
+      <Button DockPanel.Dock="Right" Click="Help_Click" Content="연결 도움말" Margin="0"/>
+      <Button DockPanel.Dock="Right" Click="Updates_Click" Content="업데이트 확인"/>
+      <TextBlock Text="MirrorMan" VerticalAlignment="Center" FontSize="18" FontWeight="SemiBold"/>
+    </DockPanel>
+    <Border DockPanel.Dock="Bottom" BorderBrush="#484745" BorderThickness="0,1,0,0" Padding="4,11,4,0" Margin="0,12,0,0">
+      <TextBlock x:Name="StatusText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    </Border>
+    <TabControl Background="{StaticResource Surface}" BorderBrush="#484745">
+      <TabItem Header="연결">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="20">
+            <TextBlock x:Name="ConnectionTitle" Text="휴대전화 연결" Style="{StaticResource Heading}"/>
+            <TextBlock Text="USB 디버깅을 허용하거나 같은 Wi-Fi에서 기기를 추가하세요." Style="{StaticResource Hint}"/>
+            <ComboBox x:Name="Devices" DisplayMemberPath="Label" SelectionChanged="Selection_Changed"
+                      AutomationProperties.Name="연결할 Android 기기"/>
+            <WrapPanel>
+              <Button x:Name="PairButton" Click="Pair_Click" Content="기기 추가"/>
+              <Button x:Name="RefreshButton" Click="Refresh_Click" Content="기기 새로고침"/>
+              <Button x:Name="StartButton" Click="Start_Click" Content="미러링 시작" IsDefault="True" IsEnabled="False"/>
+              <Button x:Name="StopButton" Click="Stop_Click" Content="미러링 종료" Visibility="Collapsed"/>
+              <Button x:Name="PowerButton" Click="Power_Click" Content="폰 화면 켜기" Visibility="Collapsed"/>
+              <Button x:Name="GuideButton" Click="Guide_Click" Content="잠금 입력 도움" Visibility="Collapsed"/>
+            </WrapPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="미러링 창">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="20">
+            <TextBlock Text="시작할 때" Style="{StaticResource Heading}"/>
+            <TextBlock Text="{Binding ElementName=WidthSlider, Path=Value, StringFormat='기본 너비 · {0:0} px'}"/>
+            <Slider x:Name="WidthSlider" Minimum="200" Maximum="600" TickFrequency="4" IsSnapToTickEnabled="True" Margin="0,5,0,12" AutomationProperties.Name="기본 너비"/>
+            <TextBlock Text="시작 위치"/>
+            <ComboBox x:Name="Placement" AutomationProperties.Name="시작 위치">
+              <ComboBoxItem>왼쪽 아래</ComboBoxItem><ComboBoxItem>자동</ComboBoxItem>
+            </ComboBox>
+            <TextBlock Text="{Binding ElementName=OpacitySlider, Path=Value, StringFormat='불투명도 · {0:P0}'}"/>
+            <Slider x:Name="OpacitySlider" Minimum=".35" Maximum="1" TickFrequency=".05" IsSnapToTickEnabled="True" ValueChanged="Opacity_Changed" Margin="0,5,0,12" AutomationProperties.Name="불투명도"/>
+            <CheckBox x:Name="AlwaysOnTop" Content="항상 위에 표시"/>
+            <CheckBox x:Name="KeepPhoneScreen" Content="미러링 시작 시 폰 화면도 켜기"/>
+            <CheckBox x:Name="ShowPatternTrace" Content="패턴 선 표시" Click="PatternTrace_Changed"/>
+            <TextBlock Text="폰 화면 켜기 키"/>
+            <ComboBox x:Name="WakeKey" AutomationProperties.Name="폰 화면 켜기 키">
+              <ComboBoxItem>스페이스바 (잠금 중)</ComboBoxItem><ComboBoxItem>F6</ComboBoxItem><ComboBoxItem>F8</ComboBoxItem><ComboBoxItem>사용 안 함</ComboBoxItem>
+            </ComboBox>
+            <TextBlock Text="전송 성능" Style="{StaticResource Heading}"/>
+            <ComboBox x:Name="VideoQuality" AutomationProperties.Name="영상 품질">
+              <ComboBoxItem>자동</ComboBoxItem><ComboBoxItem>균형</ComboBoxItem><ComboBoxItem>Wi-Fi 실시간</ComboBoxItem><ComboBoxItem>Wi-Fi 절약</ComboBoxItem><ComboBoxItem>선명하게</ComboBoxItem>
+            </ComboBox>
+            <CheckBox x:Name="Audio" Content="휴대전화 소리를 PC에서 재생"/>
+            <TextBlock Text="불투명도는 즉시 반영됩니다. 영상 품질과 소리 설정은 다음 미러링부터 적용돼요." Style="{StaticResource Hint}"/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="키보드와 마우스">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="20">
+            <TextBlock Text="미러링 창에서만 적용" Style="{StaticResource Heading}"/>
+            <CheckBox x:Name="MouseBack" Content="마우스 옆 버튼으로 뒤로 가기"/>
+            <CheckBox x:Name="MouseForward" Content="마우스 옆 버튼으로 앞으로 가기"/>
+            <CheckBox x:Name="Hangul" Content="F18로 한영 전환"/>
+            <TextBlock Text="Shift + 스페이스로도 한영 전환할 수 있어요. 복사와 붙여넣기는 Windows의 Ctrl 단축키를 사용하세요." Style="{StaticResource Hint}"/>
+            <CheckBox x:Name="StableTyping" Content="글자 반복 방지"/>
+            <CheckBox x:Name="EscapeBack" Content="Esc로 Android 뒤로 가기"/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="앱별 설정">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="20">
+            <TextBlock Text="카카오톡" Style="{StaticResource Heading}"/>
+            <CheckBox x:Name="KakaoEnter" Content="카카오톡에서 Enter로 전송" Click="AppOptions_Changed"/>
+            <CheckBox x:Name="KakaoKeyboard" Content="폰 키패드 숨기기" Click="AppOptions_Changed"/>
+            <CheckBox x:Name="KakaoFileShare" Content="탐색기 파일을 카톡 공유로 열기"/>
+            <CheckBox x:Name="KakaoAway" Content="다른 Windows 앱으로 이동하면 카톡에서 홈으로 이동"/>
+            <Button Click="Kakao_Click" Content="카카오톡 열기" HorizontalAlignment="Left"/>
+            <Separator Margin="0,17"/>
+            <TextBlock Text="인스타그램" Style="{StaticResource Heading}"/>
+            <CheckBox x:Name="InstagramEnter" Content="DM에서 Enter로 전송" Click="AppOptions_Changed"/>
+            <Button Click="Instagram_Click" Content="인스타그램 열기" HorizontalAlignment="Left"/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</Window>

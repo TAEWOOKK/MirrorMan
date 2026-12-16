@@ -1,0 +1,38 @@
+<Window x:Class="MirrorMan.Windows.PairingWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Wi-Fi로 기기 추가" Width="470" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" Background="#212121" Foreground="{StaticResource Ink}" FontSize="14">
+  <StackPanel Margin="22">
+    <TextBlock Text="Wi-Fi로 기기 추가" Style="{StaticResource Heading}"/>
+    <TabControl x:Name="Methods" SelectionChanged="Mode_Changed">
+      <TabItem Header="QR 코드">
+        <StackPanel Margin="14">
+          <TextBlock Text="휴대전화의 무선 디버깅에서 ‘QR 코드로 기기 페어링’을 열고 스캔하세요." TextWrapping="Wrap"/>
+          <Border Background="White" HorizontalAlignment="Center" Padding="6" Margin="5,13">
+            <Image x:Name="QrImage" Width="172" Height="172" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                   AutomationProperties.Name="Android Wi-Fi 페어링 QR 코드"/>
+          </Border>
+        </StackPanel>
+      </TabItem>
+      <TabItem Header="6자리 코드">
+        <StackPanel Margin="14">
+          <TextBlock Text="휴대전화의 무선 디버깅에서 ‘페어링 코드로 기기 페어링’을 열고 코드를 입력하세요." TextWrapping="Wrap"/>
+          <Label Content="6자리 코드" Target="{Binding ElementName=Code}"/>
+          <TextBox x:Name="Code" FontSize="25" MaxLength="6" AutomationProperties.Name="6자리 페어링 코드"/>
+          <Expander Header="주소 직접 입력" x:Name="ManualAddress" Margin="0,10,0,0">
+            <TextBox x:Name="Address" Margin="0,8,0,0" AutomationProperties.Name="페어링 IP 주소와 포트"/>
+          </Expander>
+          <Button Content="페어링" Click="Code_Click" HorizontalAlignment="Right" Margin="0,14,0,0" IsDefault="True"/>
+        </StackPanel>
+      </TabItem>
+      <TabItem Header="이미 페어링한 기기">
+        <StackPanel Margin="14">
+          <TextBlock Text="폰의 무선 디버깅 첫 화면에 표시된 IP 주소와 포트를 입력하세요." TextWrapping="Wrap"/>
+          <TextBox x:Name="ConnectAddress" Margin="0,10,0,0" AutomationProperties.Name="연결 IP 주소와 포트"/>
+          <Button Content="연결" Click="Connect_Click" HorizontalAlignment="Right" Margin="0,14,0,0"/>
+        </StackPanel>
+      </TabItem>
+    </TabControl>
+    <TextBlock x:Name="Status" Margin="0,12,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    <Button Content="닫기" IsCancel="True" HorizontalAlignment="Right" Margin="0,14,0,0"/>
+  </StackPanel>
+</Window>

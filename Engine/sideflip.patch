@@ -1001,21 +1001,29 @@
                  }
                  return;
              case SC_MOUSE_BINDING_HOME:
-@@ -1134,6 +1357,19 @@
+@@ -1134,6 +1357,27 @@
      }
  
      assert(event->type == SDL_EVENT_DROP_FILE);
 +
 +    if (getenv("SIDEFLIP_FILE_DROP")) {
 +        // Encode the path so even a filename containing a line break is one event.
++#ifdef _WIN32
++        _lock_file(stdout);
++#else
 +        flockfile(stdout);
++#endif
 +        fputs("SIDEFLIP_DROP ", stdout);
 +        for (const unsigned char *p = (const unsigned char *) event->data; *p; ++p) {
 +            printf("%02x", (unsigned) *p);
 +        }
 +        putchar('\n');
 +        fflush(stdout);
++#ifdef _WIN32
++        _unlock_file(stdout);
++#else
 +        funlockfile(stdout);
++#endif
 +        return;
 +    }
      char *file = strdup(event->data);

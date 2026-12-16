@@ -4,3 +4,7 @@
 .build/
 dist/
 *.dmg
+Windows/bin/
+Windows/obj/
+Windows.Tests/bin/
+Windows.Tests/obj/

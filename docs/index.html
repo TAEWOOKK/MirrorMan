@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="MirrorMan으로 Android 화면을 Mac에 띄우고 키보드와 마우스로 조작하세요. Wi-Fi와 USB를 지원합니다.">
+  <meta name="description" content="MirrorMan으로 Android 화면을 Mac과 Windows에 띄우고 키보드와 마우스로 조작하세요. Wi-Fi와 USB를 지원합니다.">
   <meta name="theme-color" content="#101010">
-  <meta property="og:title" content="MirrorMan · Android 화면을 Mac 옆에">
+  <meta property="og:title" content="MirrorMan · Android 화면을 컴퓨터 옆에">
   <meta property="og:description" content="휴대전화 화면을 작은 창에 띄우고, Mac의 키보드와 마우스로 바로 조작하세요.">
   <meta property="og:image" content="https://taewookk.github.io/MirrorMan/images/mirrorman-demo.png">
   <link rel="icon" href="brand/mirrorman-favicon.png" type="image/png" sizes="64x64">
   <link rel="stylesheet" href="landing.css">
   <script src="landing.js" defer></script>
-  <title>MirrorMan · Android 화면을 Mac 옆에</title>
+  <title>MirrorMan · Android 화면을 컴퓨터 옆에</title>
 </head>
 <body id="top">
   <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -32,12 +32,20 @@
         <div class="hero-logo" aria-hidden="true">
           <img src="brand/mirrorman-web.png" width="82" height="82" alt="">
         </div>
-        <h1 id="hero-title">Android 화면을<br><span>Mac 옆에.</span></h1>
+        <h1 id="hero-title">Android 화면을<br><span>컴퓨터 옆에.</span></h1>
         <p>휴대전화는 작은 창에. 조작은 쓰던 키보드와 마우스로.</p>
-        <a class="download" href="https://github.com/TAEWOOKK/MirrorMan/releases/latest/download/MirrorMan.dmg">
-          <span class="download-icon" aria-hidden="true">↓</span> Mac용 무료 다운로드
-        </a>
-        <p class="note">Apple Silicon · macOS 14 이상</p>
+        <div class="downloads" aria-label="운영체제별 다운로드">
+          <a class="download" data-platform="macOS" href="https://github.com/TAEWOOKK/MirrorMan/releases/latest/download/MirrorMan.dmg">
+            <span class="download-icon" aria-hidden="true">↓</span> Mac용 다운로드 <span class="file-type">DMG</span>
+          </a>
+          <a class="download" data-platform="Windows" href="https://github.com/TAEWOOKK/MirrorMan/releases/download/windows-v0.1.0/MirrorMan-Windows-x64.zip">
+            <span class="download-icon" aria-hidden="true">↓</span> Windows용 다운로드 <span class="file-type">ZIP</span>
+          </a>
+        </div>
+        <div class="platform-notes">
+          <p class="note" data-platform="macOS">Mac · Apple Silicon · macOS 14 이상</p>
+          <p class="note" data-platform="Windows">Windows 10 22H2 또는 Windows 11 · x64</p>
+        </div>
       </div>
 
       <figure class="showcase">
@@ -50,7 +58,7 @@
     <section id="features" class="section wrap" aria-labelledby="features-title">
       <div class="section-title" data-reveal>
         <h2 id="features-title">연결부터 답장까지.</h2>
-        <p>Mac에서 하던 작업을 이어가면서 휴대전화를 조작하세요.</p>
+        <p>컴퓨터에서 하던 작업을 이어가면서 휴대전화를 조작하세요.</p>
       </div>
       <div class="feature-grid">
         <article class="feature" data-reveal>
@@ -63,8 +71,8 @@
         <article class="feature" data-reveal>
           <img src="images/mirrorman-apps.png" width="1520" height="1240" alt="카카오톡과 인스타그램의 앱별 설정 화면" loading="lazy">
           <div>
-            <h3>Mac에서 바로 답장</h3>
-            <p>카카오톡과 인스타그램에서 Enter 전송을 설정하고, Finder 파일을 카카오톡 공유로 보내세요.</p>
+            <h3>키보드로 바로 답장</h3>
+            <p>카카오톡과 인스타그램에서 Enter 전송을 설정하고, 파일을 카카오톡 공유 화면으로 보내세요.</p>
           </div>
         </article>
       </div>
@@ -79,7 +87,7 @@
         <h2 id="setup-title">설치하고 연결하세요.</h2>
       </div>
       <ol class="steps" data-reveal>
-        <li><h3>앱 설치</h3><p>DMG를 열고 MirrorMan을 응용 프로그램 폴더로 드래그하세요.</p></li>
+        <li><h3>앱 설치</h3><p>Mac은 DMG에서 응용 프로그램 폴더로 옮기세요. Windows는 ZIP을 풀고 MirrorMan.exe를 실행하세요.</p></li>
         <li><h3>기기 추가</h3><p>Galaxy는 개발자 옵션에서 USB 디버깅과 무선 디버깅을 켜세요. 같은 Wi-Fi에서 앱의 ‘기기 추가’를 눌러 페어링하세요.</p></li>
         <li><h3>미러링 시작</h3><p>목록에서 휴대전화를 선택한 뒤 ‘미러링 시작’을 누르세요.</p></li>
       </ol>
@@ -88,10 +96,11 @@
         <p>미러링 라이브러리는 앱에 들어 있어요. 첫 연결에 필요한 Android 도구는 인터넷을 통해 자동으로 내려받습니다.</p>
       </details>
       <details>
-        <summary>macOS에서 실행 경고가 뜨나요?</summary>
-        <p>현재 배포본은 Apple 공증 전이라 실행 경고가 표시될 수 있습니다.</p>
+        <summary>실행 경고가 뜨나요?</summary>
+        <p>Mac용 배포본은 Apple 공증 전이고 Windows용 배포본은 코드 서명 전입니다. 실행 경고가 표시될 수 있어요.</p>
       </details>
-      <a class="text-link" href="https://github.com/TAEWOOKK/MirrorMan/blob/main/docs/guide.md">자세한 사용 가이드 <span aria-hidden="true">↗</span></a>
+      <a class="text-link" href="https://github.com/TAEWOOKK/MirrorMan/blob/main/docs/guide.md">Mac 사용 가이드 <span aria-hidden="true">↗</span></a>
+      <a class="text-link" href="https://github.com/TAEWOOKK/MirrorMan/blob/main/Windows/README.md">Windows 사용 가이드 <span aria-hidden="true">↗</span></a>
     </section>
   </main>
 
