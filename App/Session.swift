@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-struct AndroidDevice: Identifiable, Sendable {
+struct AndroidDevice: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     var serial: String? = nil
@@ -315,12 +315,38 @@ final class MirrorSession: ObservableObject {
     private var initialScreenOff = false
     private var unlockTask: Task<Void, Never>?
 
-    func refresh(report: Bool = true, preferred: String? = nil) async {
+    private var lastTransports: [AndroidDevice]?
+    private var refreshRevision = 0
+    private var foregroundRefreshes = 0
+
+    func watchDevices() async {
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(for: .seconds(2))
+            } catch {
+                break
+            }
+            guard !busy, !running else { continue }
+            await refresh(background: true)
+        }
+    }
+
+    func refresh(report: Bool = true, preferred: String? = nil, background: Bool = false) async {
+        if background {
+            guard foregroundRefreshes == 0 else { return }
+        } else {
+            foregroundRefreshes += 1
+            refreshRevision += 1
+        }
+        defer {
+            if !background { foregroundRefreshes -= 1 }
+        }
+        let revision = refreshRevision
         let adb: URL
         if let installed = Bridge.adb {
             adb = installed
         } else {
-            guard !busy else { return }
+            guard !background, !busy else { return }
             busy = true
             status = "처음 연결에 필요한 Android 연결 도구를 내려받는 중…"
             defer { busy = false }
@@ -331,17 +357,33 @@ final class MirrorSession: ObservableObject {
                 return
             }
         }
-        let transports = Bridge.devices(await Bridge.run(adb, ["devices", "-l"]))
+
+        // Check cheaply in the background. Resolve serials and discovery only when needed.
+        let output = await Bridge.run(adb, ["devices", "-l"], timeout: 3, requireSuccess: true)
+        guard !Task.isCancelled, revision == refreshRevision else { return }
+        guard output.contains("List of devices attached") else {
+            if !background, report { status = "Android 연결 도구에서 기기 목록을 가져오지 못했어요." }
+            return
+        }
+        let transports = Bridge.devices(output)
+        if background && transports == lastTransports { return }
+
         let lastDevice = UserDefaults.standard.string(forKey: "lastMirrorDevice")
         let preferredTransport = preferred ?? (selected.isEmpty ? lastDevice ?? "" : selected)
-        devices = await Bridge.physicalDevices(transports, adb: adb, preferred: preferredTransport)
-        let services = await Bridge.run(adb, ["mdns", "services"])
+        let identified = await Bridge.physicalDevices(transports, adb: adb, preferred: preferredTransport)
+        let services = await Bridge.run(adb, ["mdns", "services"], timeout: 3)
         var endpoints = Bridge.wirelessEndpoints(services)
-        if endpoints.isEmpty && !devices.contains(where: \.wireless) {
+        // The Bonjour fallback can wait on every service on the network. Reserve it for explicit refreshes.
+        if !background && endpoints.isEmpty && !identified.contains(where: \.wireless) {
             endpoints = await Bridge.bonjourEndpoints()
         }
-        discoveredEndpoints = endpoints.filter {
-            Self.validEndpoint($0) && !transports.map(\.id).contains($0)
+        guard !Task.isCancelled, revision == refreshRevision,
+              !background || (!busy && !running) else { return }
+
+        lastTransports = transports
+        devices = identified
+        discoveredEndpoints = endpoints.filter { endpoint in
+            Self.validEndpoint(endpoint) && !transports.contains(where: { $0.id == endpoint })
         }
         if !devices.contains(where: { $0.id == selected }) {
             let prefs = UserDefaults.standard

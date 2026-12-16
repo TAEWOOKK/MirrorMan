@@ -173,6 +173,7 @@ struct Dashboard: View {
                 }
             }
             await mirror.refresh()
+            await mirror.watchDevices()
             #endif
         }
         .onChange(of: mirror.ready) { _, _ in
