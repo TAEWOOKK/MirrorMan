@@ -69,10 +69,13 @@ struct SetupGuide: View {
                 step("3. MirrorMan에서 미러링 시작",
                      "연결 화면에서 휴대전화를 선택하고 미러링 시작을 누르세요. 기기가 안 보이면 기기 새로고침을 누르세요.")
             } else {
-                step("2. 무선 디버깅 켜기",
-                     "Mac과 폰을 같은 Wi-Fi에 연결하세요. 폰에서 무선 디버깅을 켠 뒤 항목 이름을 눌러 상세 화면을 여세요.")
-                guideImage("galaxy-developer", description: "Galaxy 개발자 옵션의 무선 디버깅 행",
-                           highlights: [CGRect(x: 0.022, y: 0.554, width: 0.956, height: 0.42)])
+                step("2. USB 디버깅과 무선 디버깅 켜기",
+                     "Mac과 폰을 같은 Wi-Fi에 연결하세요. Galaxy의 개발자 옵션에서 USB 디버깅과 무선 디버깅을 둘 다 켜세요. USB 케이블은 연결할 필요가 없어요. 무선 디버깅 항목 이름을 눌러 페어링 화면을 여세요.")
+                guideImage("galaxy-developer", description: "Galaxy 개발자 옵션의 USB 디버깅과 무선 디버깅 행",
+                           highlights: [
+                               CGRect(x: 0.022, y: 0.067, width: 0.956, height: 0.42),
+                               CGRect(x: 0.022, y: 0.554, width: 0.956, height: 0.42),
+                           ])
                 step("3. 페어링",
                      "아래 ‘연결 화면 열기’를 누르면 QR 코드가 나와요. 폰의 무선 디버깅에서 ‘QR 코드로 기기 페어링’을 열어 스캔하세요. 코드로 연결하려면 MirrorMan에서 ‘6자리 코드’를 선택하세요.")
                 guideImage("galaxy-wireless",
