@@ -184,7 +184,7 @@ enum Bridge {
     static func wirelessEndpoints(_ output: String) -> [String] {
         let endpoints = output.split(separator: "\n").compactMap { line -> String? in
             let fields = line.split(whereSeparator: \.isWhitespace)
-            guard fields.count == 3, fields[1] == "_adb-tls-connect._tcp" else { return nil }
+            guard fields.count == 3, fields[1].trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "_adb-tls-connect._tcp" else { return nil }
             return String(fields[2])
         }
         return Array(Set(endpoints)).sorted()
@@ -266,6 +266,31 @@ enum Bridge {
 }
 
 @MainActor
+private final class DeviceLockState {
+    private var probe: Task<Bool?, Never>?
+    private var recent: (value: Bool, time: ContinuousClock.Instant)?
+
+    func read(adb: URL, device: String, fresh: Bool = false) async -> Bool? {
+        if !fresh, let recent {
+            let maxAge: Duration = recent.value ? .milliseconds(400) : .milliseconds(1100)
+            if recent.time.duration(to: .now) < maxAge { return recent.value }
+        }
+        if let probe { return await probe.value }
+
+        let request = Task {
+            let command = "dumpsys trust | grep -m 1 '(current):'"
+            let output = await Bridge.run(adb, ["-s", device, "shell", command], timeout: 2, requireSuccess: true)
+            return Bridge.lockedUser(output)
+        }
+        probe = request
+        let value = await request.value
+        if let value { recent = (value, .now) }
+        probe = nil
+        return value
+    }
+}
+
+@MainActor
 final class MirrorSession: ObservableObject {
     @Published var devices: [AndroidDevice] = []
     @Published var selected = ""
@@ -314,6 +339,7 @@ final class MirrorSession: ObservableObject {
     private var guideShowsTrace = true
     private var initialScreenOff = false
     private var unlockTask: Task<Void, Never>?
+    private var deviceLockState = DeviceLockState()
 
     private var lastTransports: [AndroidDevice]?
     private var refreshRevision = 0
@@ -331,7 +357,7 @@ final class MirrorSession: ObservableObject {
         }
     }
 
-    func refresh(report: Bool = true, preferred: String? = nil, background: Bool = false) async {
+    func refresh(report: Bool = true, preferred: String? = nil, background: Bool = false, searchBonjour: Bool = true) async {
         if background {
             guard foregroundRefreshes == 0 else { return }
         } else {
@@ -370,11 +396,12 @@ final class MirrorSession: ObservableObject {
 
         let lastDevice = UserDefaults.standard.string(forKey: "lastMirrorDevice")
         let preferredTransport = preferred ?? (selected.isEmpty ? lastDevice ?? "" : selected)
-        let identified = await Bridge.physicalDevices(transports, adb: adb, preferred: preferredTransport)
-        let services = await Bridge.run(adb, ["mdns", "services"], timeout: 3)
-        var endpoints = Bridge.wirelessEndpoints(services)
+        async let resolvedDevices = Bridge.physicalDevices(transports, adb: adb, preferred: preferredTransport)
+        async let services = Bridge.run(adb, ["mdns", "services"], timeout: 3)
+        let identified = await resolvedDevices
+        var endpoints = Bridge.wirelessEndpoints(await services)
         // The Bonjour fallback can wait on every service on the network. Reserve it for explicit refreshes.
-        if !background && endpoints.isEmpty && !identified.contains(where: \.wireless) {
+        if searchBonjour && !background && endpoints.isEmpty && !identified.contains(where: \.wireless) {
             endpoints = await Bridge.bonjourEndpoints()
         }
         guard !Task.isCancelled, revision == refreshRevision,
@@ -411,10 +438,11 @@ final class MirrorSession: ObservableObject {
         return octets.count == 4 && octets.allSatisfy { UInt8($0) != nil }
     }
 
-    private func pairingEndpoints(_ adb: URL, matching instance: (String) -> Bool) async -> [String] {
+    private func pairingEndpoints(_ adb: URL, searchBonjour: Bool = true,
+                                  matching instance: (String) -> Bool) async -> [String] {
         let services = await Bridge.run(adb, ["mdns", "services"], timeout: 2)
         let known = WiFiPairingOffer.endpoints(in: services, matching: instance).filter(Self.validEndpoint)
-        if !known.isEmpty { return known }
+        guard searchBonjour, known.isEmpty, !Task.isCancelled else { return known }
         return await Bridge.bonjourEndpoints(serviceType: WiFiPairingOffer.serviceType, matchingInstance: instance)
             .filter(Self.validEndpoint)
     }
@@ -426,13 +454,16 @@ final class MirrorSession: ObservableObject {
             return false
         }
         let deadline = ContinuousClock.now + .seconds(90)
+        var nextBonjourCheck = ContinuousClock.now + .seconds(1)
         while !Task.isCancelled && ContinuousClock.now < deadline {
-            let endpoints = await pairingEndpoints(adb) { $0 == offer.serviceName }
+            let searchBonjour = ContinuousClock.now >= nextBonjourCheck
+            if searchBonjour { nextBonjourCheck = ContinuousClock.now + .seconds(4) }
+            let endpoints = await pairingEndpoints(adb, searchBonjour: searchBonjour) { $0 == offer.serviceName }
             guard !Task.isCancelled else { return nil }
             if endpoints.count == 1 {
                 return await finishPairing(adb, address: endpoints[0], password: offer.password)
             }
-            try? await Task.sleep(for: .milliseconds(750))
+            try? await Task.sleep(for: .milliseconds(250))
         }
         guard !Task.isCancelled else { return nil }
         status = "QR 코드가 만료됐어요. 휴대전화와 Mac이 같은 Wi-Fi에 연결됐는지 확인해 주세요."
@@ -486,21 +517,41 @@ final class MirrorSession: ObservableObject {
                 || serviceID.map { device.id == $0 + "._adb-tls-connect._tcp" } == true)
         }
 
-        await refresh(report: false)
-        if !devices.contains(where: matches), !discoveredEndpoints.contains(where: { $0.hasPrefix(hostPrefix) }) {
-            try? await Task.sleep(for: .milliseconds(350))
-            await refresh(report: false)
+        // Pairing confirms trust. ADB may still be bringing up the separate connection transport.
+        let started = ContinuousClock.now
+        let deadline = started + .seconds(3)
+        var connected: AndroidDevice?
+        var attemptedEndpoints: Set<String> = []
+        var searchedBonjour = false
+        while !Task.isCancelled && ContinuousClock.now < deadline {
+            let transports = Bridge.devices(await Bridge.run(adb, ["devices", "-l"], timeout: 2))
+            guard !Task.isCancelled else { return false }
+            if let phone = transports.first(where: matches) {
+                connected = phone
+                break
+            }
+
+            let services = await Bridge.run(adb, ["mdns", "services"], timeout: 2)
+            var endpoints = Bridge.wirelessEndpoints(services).filter { $0.hasPrefix(hostPrefix) }
+            if endpoints.isEmpty, !searchedBonjour, let serviceID,
+               started.duration(to: .now) >= .milliseconds(600), !Task.isCancelled {
+                searchedBonjour = true
+                endpoints = await Bridge.bonjourEndpoints { $0 == serviceID }
+            }
+            if !Task.isCancelled,
+               let endpoint = endpoints.first(where: { $0.hasPrefix(hostPrefix) && Self.validEndpoint($0) }),
+               attemptedEndpoints.insert(endpoint).inserted {
+                _ = await Bridge.run(adb, ["connect", endpoint], timeout: 2)
+            }
+            try? await Task.sleep(for: .milliseconds(200))
         }
-        if !devices.contains(where: matches),
-           let endpoint = discoveredEndpoints.first(where: { $0.hasPrefix(hostPrefix) }) {
-            _ = await Bridge.run(adb, ["connect", endpoint], timeout: 5)
-            await refresh(report: false, preferred: endpoint)
-        }
+        guard !Task.isCancelled else { return false }
+        await refresh(report: false, preferred: connected?.id, searchBonjour: false)
         if let phone = devices.first(where: matches) {
             selected = phone.id
             status = "Wi-Fi 연결 완료. 미러링을 시작할 수 있어요."
         } else {
-            status = "페어링 완료. 휴대전화가 나타나지 않으면 ‘기기 새로고침’을 누르세요."
+            status = "페어링 완료. 휴대전화가 Wi-Fi에 연결되면 목록에 자동으로 표시돼요."
         }
         return true
     }
@@ -511,7 +562,7 @@ final class MirrorSession: ObservableObject {
         defer { busy = false }
 
         let result = await Bridge.run(adb, ["connect", address])
-        await refresh(report: false, preferred: address)
+        await refresh(report: false, preferred: address, searchBonjour: false)
         if devices.contains(where: { $0.id == address }) {
             selected = address
             status = "Wi-Fi 연결 완료. 미러링을 시작할 수 있어요."
@@ -532,11 +583,19 @@ final class MirrorSession: ObservableObject {
         defer { busy = false }
         let target = selected
         guard let phone = devices.first(where: { $0.id == target }),
-              await Bridge.run(adb, ["-s", target, "get-state"]) == "device" else {
+              await Bridge.run(adb, ["-s", target, "get-state"], timeout: 3, requireSuccess: true) == "device" else {
             status = "선택한 휴대전화가 연결되어 있지 않아요."
             return
         }
-        let serial = await Bridge.run(adb, ["-s", target, "shell", "getprop", "ro.serialno"])
+        let automaticPlacement = placement == "bottom"
+        let serialCommand = "printf 'serial=%s\\n' \"$(getprop ro.serialno)\""
+        let sdkCommand = "printf 'sdk=%s\\n' \"$(getprop ro.build.version.sdk)\""
+        let commands = [serialCommand, audio ? sdkCommand : "", automaticPlacement ? "wm size" : ""]
+        let facts = await Bridge.run(adb, ["-s", target, "shell", commands.filter { !$0.isEmpty }.joined(separator: "; ")],
+                                     timeout: 3, requireSuccess: true)
+        let lines = facts.split(separator: "\n")
+        let serial = lines.first(where: { $0.hasPrefix("serial=") && $0.count > 7 }).map { String($0.dropFirst(7)) } ?? phone.serial ?? ""
+        let sdk = lines.first(where: { $0.hasPrefix("sdk=") }).flatMap { Int($0.dropFirst(4)) }
         guard let engine = Bundle.main.url(forResource: "scrcpy", withExtension: nil, subdirectory: "Engine") else {
             status = "미러링 엔진을 찾을 수 없어요."
             return
@@ -544,10 +603,10 @@ final class MirrorSession: ObservableObject {
         var args = ["--serial=\(target)", "--window-title=MirrorMan · Android",
                     "--window-width=\(width)", "--keyboard=uhid", "--shortcut-mod=ralt",
                     "--window-borderless"]
-        if placement == "bottom", let screen = NSScreen.screens.first {
+        if automaticPlacement, let screen = NSScreen.screens.first {
             let usable = screen.visibleFrame
-            let size = await Bridge.run(adb, ["-s", target, "shell", "wm", "size"])
-            let pair = size.split(whereSeparator: \.isWhitespace).last?.split(separator: "x").compactMap { Double($0) }
+            let size = lines.last { $0.contains(" size:") }
+            let pair = size?.split(whereSeparator: \.isWhitespace).last?.split(separator: "x").compactMap { Double($0) }
             let aspect = pair.flatMap { $0.count == 2 && $0[0] > 0 ? $0[1] / $0[0] : nil } ?? 2.33
             let safeWidth = min(width, max(100, Int((usable.height - 65) / aspect)))
             args[2] = "--window-width=\(safeWidth)"
@@ -557,9 +616,7 @@ final class MirrorSession: ObservableObject {
         }
         args += quality.arguments(wireless: phone.wireless)
         if audio {
-            let sdk = await Bridge.run(adb, ["-s", target, "shell", "getprop", "ro.build.version.sdk"],
-                                       timeout: 2)
-            if let version = Int(sdk.trimmingCharacters(in: .whitespacesAndNewlines)), version >= 33 {
+            if let sdk, sdk >= 33 {
                 // Playback duplication keeps Android's current output (including earbuds) active.
                 args.append("--audio-dup")
             }
@@ -869,10 +926,9 @@ final class MirrorSession: ObservableObject {
         wakeLockWatcher = Task {
             var last: Bool?
             while !Task.isCancelled && process === child {
-                let output = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"],
-                                              timeout: 2, requireSuccess: true)
+                let state = await deviceLockState.read(adb: adb, device: target)
                 guard !Task.isCancelled, process === child else { return }
-                let locked = Bridge.lockedUser(output) == true
+                let locked = state == true
                 if last != locked {
                     do {
                         try Data(locked ? [49] : [48]).write(to: wakeLockFile, options: .atomic)
@@ -910,9 +966,9 @@ final class MirrorSession: ObservableObject {
         unlockTask = Task {
             for _ in 0..<60 {
                 guard !Task.isCancelled, process === child else { return }
-                let output = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"], timeout: 3)
+                let locked = await deviceLockState.read(adb: adb, device: target, fresh: true)
                 guard !Task.isCancelled, process === child else { return }
-                switch Bridge.lockedUser(output) {
+                switch locked {
                 case false?:
                     hidePatternGuide()
                     waitingForUnlock = false
@@ -950,9 +1006,9 @@ final class MirrorSession: ObservableObject {
         guideBusy = true
         defer { guideBusy = false }
         let target = device
-        let output = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"], timeout: 3)
+        let locked = await deviceLockState.read(adb: adb, device: target, fresh: true)
         guard process === child else { return }
-        guard Bridge.lockedUser(output) == true else {
+        guard locked == true else {
             status = "휴대전화가 잠겨 있을 때 패턴 가이드를 사용할 수 있어요."
             return
         }
@@ -967,11 +1023,11 @@ final class MirrorSession: ObservableObject {
             for _ in 0..<120 {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, process === child, guideVisible else { return }
-                let output = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"], timeout: 3)
+                let locked = await deviceLockState.read(adb: adb, device: target)
                 guard !Task.isCancelled, process === child else { return }
-                guard Bridge.lockedUser(output) == true else {
+                guard locked == true else {
                     hidePatternGuide()
-                    if Bridge.lockedUser(output) == false {
+                    if locked == false {
                         status = "미러링 중"
                     } else {
                         status = "잠금 상태를 확인하지 못해 패턴 가이드를 닫았어요."
@@ -994,9 +1050,8 @@ final class MirrorSession: ObservableObject {
         automaticGuideWatch = Task {
             var isPatternPrompt: Bool?
             while !Task.isCancelled && process === child {
-                let lock = await Bridge.run(adb, ["-s", target, "shell", "dumpsys", "trust"], timeout: 3)
+                let locked = await deviceLockState.read(adb: adb, device: target)
                 guard !Task.isCancelled, process === child else { return }
-                let locked = Bridge.lockedUser(lock)
                 var visible: Bool?
                 if locked == true {
                     visible = await Bridge.patternPromptVisible(adb, device: target)
@@ -1067,6 +1122,7 @@ final class MirrorSession: ObservableObject {
     }
 
     private func clearDisplayState() {
+        deviceLockState = DeviceLockState()
         kakaoKeyboard = nil
         wakeLockWatcher?.cancel()
         if let wakeLockFile { try? FileManager.default.removeItem(at: wakeLockFile) }

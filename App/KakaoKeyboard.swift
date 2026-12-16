@@ -10,6 +10,7 @@ final class KakaoKeyboard {
 
     init(adb: URL, device: String) throws {
         process.executableURL = adb
+        process.environment = Bridge.processEnvironment
         process.arguments = ["-s", device, "shell", "-T", Self.watchScript]
         process.standardInput = input
         process.standardOutput = FileHandle.nullDevice
