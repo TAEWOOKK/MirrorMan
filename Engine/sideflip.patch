@@ -27,12 +27,10 @@
  #include <string.h>
  #include <SDL3/SDL.h>
  
-@@ -274,6 +277,325 @@
-     compute_content_rect(window_size, screen->content_size,
-                          screen->is_icon_active, screen->render_fit,
+@@ -276,6 +279,325 @@ sc_screen_update_content_rect(struct sc_screen *screen) {
                           &screen->rect);
-+}
-+
+ }
+ 
 +static void
 +sideflip_dot(SDL_Renderer *renderer, float x, float y, float radius,
 +             SDL_FColor color) {
@@ -350,10 +348,12 @@
 +    }
 +    SDL_SetRenderDrawColor(renderer, r, g, b, a);
 +    SDL_SetRenderDrawBlendMode(renderer, previous_blend);
- }
- 
++}
++
  // render the texture to the renderer
-@@ -351,6 +673,13 @@
+ //
+ // Set the update_content_rect flag if the window or content size may have
+@@ -351,6 +673,13 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
      }
  
  end:
@@ -367,7 +367,7 @@
      sc_sdl_render_present(renderer);
  }
  
-@@ -527,9 +856,30 @@
+@@ -527,9 +856,31 @@ sc_screen_frame_sink_push_session(struct sc_frame_sink *sink,
      return SC_SINK_OK;
  }
  
@@ -389,6 +389,7 @@
 +    screen->sideflip_volume_visible = false;
 +    screen->sideflip_volume_pressed = 0;
 +    screen->sideflip_opacity_timer = 0;
++    screen->sideflip_enter_timer = 0;
 +    screen->sideflip_power_revision = 0;
 +    screen->sideflip_guide_revision = 0;
 +    screen->sideflip_guide_visible = false;
@@ -398,7 +399,7 @@
      screen->controller = params->controller;
  
      screen->resize_pending = false;
-@@ -626,6 +976,14 @@
+@@ -626,6 +977,14 @@ sc_screen_init(struct sc_screen *screen,
          goto error_destroy_fps_counter;
      }
  
@@ -413,17 +414,20 @@
      // The window has been created with a size in logical units
      struct sc_size size = {
          .width = width,
-@@ -859,6 +1217,9 @@
+@@ -859,6 +1218,12 @@ sc_screen_join(struct sc_screen *screen) {
  
  void
  sc_screen_destroy(struct sc_screen *screen) {
 +    if (screen->sideflip_opacity_timer) {
 +        SDL_RemoveTimer(screen->sideflip_opacity_timer);
 +    }
++    if (screen->sideflip_enter_timer) {
++        SDL_RemoveTimer(screen->sideflip_enter_timer);
++    }
  #ifndef NDEBUG
      assert(!screen->open);
  #endif
-@@ -1219,9 +1580,180 @@
+@@ -1219,9 +1584,198 @@ sc_disconnect_on_timeout(struct sc_disconnect *d, void *userdata) {
      (void) ok; // ignore failure
  }
  
@@ -433,6 +437,15 @@
 +    (void) userdata;
 +    (void) timer;
 +    SDL_Event event = {.type = SC_EVENT_SIDEFLIP_OPACITY};
++    SDL_PushEvent(&event);
++    return interval;
++}
++
++static Uint32 SDLCALL
++sideflip_enter_tick(void *userdata, SDL_TimerID timer, Uint32 interval) {
++    (void) userdata;
++    (void) timer;
++    SDL_Event event = {.type = SC_EVENT_SIDEFLIP_ENTER_REPLY};
 +    SDL_PushEvent(&event);
 +    return interval;
 +}
@@ -593,10 +606,19 @@
 +        return true;
 +    }
      switch (event->type) {
++        case SC_EVENT_SIDEFLIP_ENTER_REPLY:
++            sc_input_manager_sideflip_enter_tick(&screen->im);
++            if (!screen->im.sideflip_enter_deadline && screen->sideflip_enter_timer) {
++                SDL_RemoveTimer(screen->sideflip_enter_timer);
++                screen->sideflip_enter_timer = 0;
++            }
++            return true;
 +        case SC_EVENT_SIDEFLIP_OPACITY:
 +            sideflip_update_opacity(screen->window);
 +            sideflip_update_display_power(screen);
-+            sc_input_manager_sideflip_enter_tick(&screen->im);
++            if (!screen->sideflip_enter_timer) {
++                sc_input_manager_sideflip_enter_tick(&screen->im);
++            }
 +            if (sideflip_update_guide(screen)) {
 +                sc_screen_render(screen, false);
 +            }
@@ -604,7 +626,7 @@
          case SC_EVENT_OPEN_WINDOW: {
              struct sc_size *size = event->user.data1;
              assert(size);
-@@ -1230,7 +1762,14 @@
+@@ -1230,7 +1784,14 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
              free(size);
              screen->content_size = get_oriented_size(screen->frame_size,
                                                       screen->orientation);
@@ -619,7 +641,7 @@
  
              if (sc_screen_is_relative_mode(screen)) {
                  // Capture mouse on start
-@@ -1248,6 +1787,14 @@
+@@ -1248,6 +1809,14 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
              }
              return true;
          }
@@ -634,7 +656,7 @@
          case SDL_EVENT_WINDOW_EXPOSED:
              sc_screen_render(screen, true);
              return true;
-@@ -1277,6 +1824,7 @@
+@@ -1277,6 +1846,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
              }
              return true;
          case SC_EVENT_DEVICE_DISCONNECTED:
@@ -642,13 +664,26 @@
              assert(!screen->disconnected);
              screen->disconnected = true;
              if (!screen->window_shown) {
+@@ -1310,6 +1880,11 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
+     }
+ 
+     sc_input_manager_handle_event(&screen->im, event);
++    if (event->type == SDL_EVENT_KEY_DOWN && screen->im.sideflip_enter_deadline
++            && !screen->sideflip_enter_timer) {
++        // Check the app's reply promptly while Enter is pending.
++        screen->sideflip_enter_timer = SDL_AddTimer(12, sideflip_enter_tick, NULL);
++    }
+     return true;
+ }
+ 
 --- a/app/src/screen.h
 +++ b/app/src/screen.h
-@@ -29,6 +29,23 @@
+@@ -29,6 +29,24 @@
  #endif
  
  struct sc_screen {
 +    SDL_TimerID sideflip_opacity_timer;
++    SDL_TimerID sideflip_enter_timer;
 +    bool sideflip_move_enabled;
 +    bool sideflip_move_visible;
 +    bool sideflip_volume_visible;
@@ -670,11 +705,12 @@
  #ifndef NDEBUG
 --- a/app/src/events.h
 +++ b/app/src/events.h
-@@ -11,6 +11,7 @@
+@@ -11,6 +11,8 @@
  enum {
      SC_EVENT_NEW_FRAME = SDL_EVENT_USER,
      SC_EVENT_OPEN_WINDOW,
 +    SC_EVENT_SIDEFLIP_OPACITY,
++    SC_EVENT_SIDEFLIP_ENTER_REPLY,
      SC_EVENT_DEVICE_DISCONNECTED,
      SC_EVENT_SERVER_CONNECTION_FAILED,
      SC_EVENT_SERVER_CONNECTED,

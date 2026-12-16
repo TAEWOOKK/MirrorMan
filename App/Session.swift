@@ -15,7 +15,7 @@ struct AndroidDevice: Identifiable, Equatable, Sendable {
 }
 
 enum VideoQuality: String, CaseIterable, Identifiable {
-    case automatic, balanced, responsive, detailed
+    case automatic, balanced, realtime, responsive, detailed
 
     var id: String { rawValue }
 
@@ -23,6 +23,7 @@ enum VideoQuality: String, CaseIterable, Identifiable {
         switch self {
         case .automatic: "자동"
         case .balanced: "균형"
+        case .realtime: "Wi-Fi 실시간"
         case .responsive: "Wi-Fi 절약"
         case .detailed: "선명하게"
         }
@@ -30,8 +31,9 @@ enum VideoQuality: String, CaseIterable, Identifiable {
 
     func arguments(wireless: Bool) -> [String] {
         switch self {
-        case .automatic: (wireless ? VideoQuality.responsive : .balanced).arguments(wireless: wireless)
+        case .automatic: (wireless ? VideoQuality.realtime : .balanced).arguments(wireless: wireless)
         case .balanced: ["--max-size=1152", "--max-fps=60", "--video-bit-rate=3M"]
+        case .realtime: ["--max-size=768", "--max-fps=60", "--video-bit-rate=1M"]
         case .responsive: ["--max-size=768", "--max-fps=30", "--video-bit-rate=1M"]
         case .detailed: ["--max-size=1920", "--max-fps=60", "--video-bit-rate=6M"]
         }

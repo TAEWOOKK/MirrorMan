@@ -696,7 +696,7 @@ struct Dashboard: View {
                 }
                 Toggle("휴대전화 소리를 Mac에서 재생", isOn: $audio)
                 hint("끄면 휴대전화나 휴대전화에 연결된 이어폰에서 재생돼요. Android 13 이상에서는 켜도 휴대전화의 오디오 출력이 유지돼요.")
-                hint("자동은 USB에서 균형, Wi-Fi에서 절약을 사용해요. 영상 품질과 소리 설정은 다음 미러링부터 적용돼요.")
+                hint("자동은 Wi-Fi에서 실시간(최대 60fps), USB에서 균형을 사용해요. 무선 연결이 불안정하면 Wi-Fi 절약을 선택하세요. 영상 품질과 소리는 다음 미러링부터 적용돼요.")
             }
         }.formStyle(.grouped)
     }
