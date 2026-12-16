@@ -2,8 +2,8 @@ import SwiftUI
 
 struct SetupGuide: View {
     enum Connection: String, CaseIterable {
-        case usb = "Android · USB"
         case wifi = "Android · Wi-Fi"
+        case usb = "Android · USB"
         case iphone = "iPhone"
     }
 
@@ -59,8 +59,6 @@ struct SetupGuide: View {
 
     private var androidSteps: some View {
         Group {
-            step("Mac의 연결 도구 준비",
-                 "처음 실행할 때 MirrorMan이 필요한 Android 연결 도구를 자동으로 설치해요. 도구를 내려받을 때 Mac의 인터넷 연결이 필요해요.")
             step("1. 폰에서 개발자 옵션 열기",
                  "Galaxy에서 설정 → 휴대전화 정보 → 소프트웨어 정보 → 빌드번호를 7번 누르세요. 폰에서 인증한 뒤 설정 목록 아래쪽의 개발자 옵션을 여세요.")
             if connection == .usb {
@@ -75,8 +73,8 @@ struct SetupGuide: View {
                      "Mac과 폰을 같은 Wi-Fi에 연결하세요. 폰에서 무선 디버깅을 켠 뒤 항목 이름을 눌러 상세 화면을 여세요.")
                 guideImage("galaxy-developer", description: "Galaxy 개발자 옵션의 무선 디버깅 행",
                            highlights: [CGRect(x: 0.022, y: 0.554, width: 0.956, height: 0.42)])
-                step("3. 이 Mac과 페어링",
-                     "폰에서 ‘페어링 코드로 기기 페어링’을 여세요. 팝업에 나온 주소와 6자리 코드를 MirrorMan의 ‘처음 Wi-Fi로 연결’에 입력한 뒤 ‘이 Mac과 페어링’을 누르세요.")
+                step("3. 페어링",
+                     "아래 ‘연결 화면 열기’를 누르면 QR 코드가 나와요. 폰의 무선 디버깅에서 ‘QR 코드로 기기 페어링’을 열어 스캔하세요. 코드로 연결하려면 MirrorMan에서 ‘6자리 코드’를 선택하세요.")
                 guideImage("galaxy-wireless",
                            description: "Galaxy 무선 디버깅의 연결 주소와 코드로 페어링 버튼. 주소 값은 가려져 있음.",
                            highlights: [
@@ -84,12 +82,8 @@ struct SetupGuide: View {
                                CGRect(x: 0.022, y: 0.75, width: 0.956, height: 0.225),
                            ])
                 step("4. 폰 연결하고 미러링 시작",
-                     "페어링 팝업을 닫고 무선 디버깅 첫 화면의 IP 주소와 포트를 MirrorMan의 ‘연결 주소’에 입력하세요. ‘Wi-Fi로 연결’을 누른 뒤 미러링을 시작하세요. 두 화면의 포트는 서로 달라요.")
-                Text("회사 Wi-Fi에서 기기끼리 통신할 수 없다면 USB로 연결하세요.")
-                    .foregroundStyle(.secondary)
+                     "페어링이 끝나면 MirrorMan에서 휴대전화를 선택하고 미러링을 시작하세요. 폰이 목록에 없으면 같은 Wi-Fi에 연결돼 있는지 확인한 뒤 ‘기기 새로고침’을 누르세요.")
             }
-            step("잠금 패턴 입력",
-                 "지원되는 갤럭시는 잠금 화면을 위로 밀어 패턴 입력창을 열면 미러링 창에 점 가이드가 자동으로 떠요. 가이드가 안 뜨면 MirrorMan의 연결 탭에서 ‘잠금 입력 도움 → 패턴 가이드 표시’를 누르세요.")
         }
     }
 

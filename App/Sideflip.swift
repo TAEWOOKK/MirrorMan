@@ -23,19 +23,32 @@ struct MirrorManApp: App {
 
 #endif
 
+enum PairingMode: Hashable {
+    case qr
+    case code
+}
+
 final class ConnectionForm: ObservableObject {
     @Published var tab: String
 
     init(tab: String = "connection") {
         self.tab = tab
+        #if SIDEFLIP_DOCS
+        if tab == "pairing" { pairingMode = .code }
+        #endif
     }
     @Published var pairAddress = ""
     @Published var code = ""
-    @Published var address = ""
     @Published var showUnlockHelp = false
     @Published var showSetupGuide = false
-    @Published var setupConnection = SetupGuide.Connection.usb
-    @Published var wirelessExpanded = false
+    @Published var setupConnection = SetupGuide.Connection.wifi
+    @Published var openPairingAfterGuide = false
+    @Published var showPairing = false
+    @Published var pairingError: String?
+    @Published var pairingMode: PairingMode = .qr
+    @Published var qrOffer = WiFiPairingOffer()
+    @Published var showPairAddress = false
+    @Published var pairingImage: NSImage?
     @Published var platform = "android"
     @Published var iPhoneStatus = "Apple의 iPhone 미러링에서 연결을 이어갑니다."
 }
@@ -43,6 +56,7 @@ final class ConnectionForm: ObservableObject {
 struct Dashboard: View {
     @ObservedObject var mirror: MirrorSession
     @StateObject private var form: ConnectionForm
+    @FocusState private var codeEntryFocused: Bool
     @AppStorage("videoQuality") private var quality = VideoQuality.automatic
     @AppStorage("hasSeenSetupGuide") private var hasSeenSetupGuide = false
     @AppStorage("mirrorAudio") private var audio = true
@@ -62,7 +76,6 @@ struct Dashboard: View {
     @AppStorage("hangul") private var hangul = true
     @AppStorage("stableTyping") private var stableTyping = true
     @AppStorage("escape") private var escape = true
-    @AppStorage("bluetooth") private var bluetooth = ""
     @AppStorage("instagramEnter") private var instagramEnter = false
     @AppStorage("kakaoEnter") private var kakaoEnter = false
     @AppStorage("hideKakaoKeyboard") private var hideKakaoKeyboard = false
@@ -81,12 +94,28 @@ struct Dashboard: View {
         .padding(.vertical, 12)
         .frame(minWidth: 550, minHeight: 430)
         .tint(accent)
-        .sheet(isPresented: $form.showSetupGuide) {
+        .sheet(isPresented: $form.showSetupGuide, onDismiss: {
+            if form.openPairingAfterGuide {
+                form.openPairingAfterGuide = false
+                form.showPairing = true
+            }
+        }) {
             SetupGuide(connection: $form.setupConnection) { isIPhone, showWiFi in
                 form.tab = "connection"
                 form.platform = isIPhone ? "iphone" : "android"
-                form.wirelessExpanded = showWiFi
+                form.openPairingAfterGuide = showWiFi && !mirror.running
             }
+        }
+        .sheet(isPresented: $form.showPairing, onDismiss: {
+            form.pairAddress = ""
+            form.code = ""
+            form.pairingError = nil
+            form.showPairAddress = false
+            form.pairingMode = .qr
+            form.qrOffer = WiFiPairingOffer()
+            form.pairingImage = nil
+        }) {
+            pairingSheet
         }
         .task {
             mirror.foregroundProtection = kakaoAway
@@ -132,6 +161,8 @@ struct Dashboard: View {
             switch form.tab {
             case "connection":
                 connectionTab
+            case "pairing":
+                pairingSheet
             case "apps":
                 appSettings
             case "keys":
@@ -170,7 +201,7 @@ struct Dashboard: View {
 
                 Spacer(minLength: 0)
                 Button {
-                    form.setupConnection = form.platform == "iphone" ? .iphone : .usb
+                    form.setupConnection = form.platform == "iphone" ? .iphone : .wifi
                     form.showSetupGuide = true
                 } label: {
                     Label("연결 도움말", systemImage: "questionmark.circle")
@@ -297,77 +328,83 @@ struct Dashboard: View {
     }
 
     private var connection: some View {
-        Form {
-            Section("휴대전화 연결") {
-                if mirror.devices.count == 1, let phone = mirror.devices.first,
-                   phone.id == mirror.selected {
-                    LabeledContent("휴대전화", value: phone.modelName)
-                } else if !mirror.devices.isEmpty {
-                    Picker("휴대전화", selection: $mirror.selected) {
-                        Text("선택하세요").tag("")
-                        ForEach(mirror.devices) { item in
-                            Text(item.modelName).tag(item.id)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "iphone")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(accent)
+                            .frame(width: 40, height: 40)
+                            .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(connectionTitle).font(.headline)
+                            hint(connectionDetail)
+                        }
+                        Spacer(minLength: 8)
+                        if !mirror.running {
+                            Button {
+                                form.showPairing = true
+                            } label: {
+                                Label("기기 추가", systemImage: "plus")
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(mirror.busy)
                         }
                     }
-                    .disabled(mirror.running || mirror.busy)
-                } else if mirror.discoveredEndpoints.count == 1 {
-                    Label("Wi-Fi 기기를 찾았어요.", systemImage: "wifi")
-                    hint("이전에 페어링한 휴대전화라면 미러링 시작을 누르세요.")
-                } else {
-                    Label("USB 케이블로 연결하거나 Wi-Fi를 설정하세요.", systemImage: "iphone")
-                    hint("USB로 처음 연결하면 폰에서 USB 디버깅 허용을 눌러주세요.")
-                }
-                connectionActions
-            }
 
-            if mirror.waitingForUnlock {
-                Section("휴대전화 잠금 해제") {
-                    Label("휴대전화가 잠겨 있어요.", systemImage: "lock")
-                    hint("폰에서 직접 풀거나 ‘잠금 입력 도움’을 열어보세요. 잠금이 풀리면 폰 화면만 꺼져요.")
-                }
-            }
-            if !mirror.running {
-                Section {
-                    DisclosureGroup("처음 Wi-Fi로 연결", isExpanded: $form.wirelessExpanded) {
-                        hint("휴대전화와 Mac을 같은 Wi-Fi에 연결하세요. 폰의 설정 → 개발자 옵션 → 무선 디버깅을 열어주세요.")
-                        LabeledContent("1. 이 Mac과 페어링") {
-                            Text("폰에서 ‘페어링 코드로 기기 페어링’을 열어주세요.")
-                        }
-                        TextField("페어링 주소", text: $form.pairAddress, prompt: Text("192.168.0.10:37001"))
-                        SecureField("페어링 코드", text: $form.code)
-                        Button("이 Mac과 페어링") {
-                            let temporaryCode = form.code
-                            form.code = ""
-                            Task { await mirror.wireless(form.pairAddress.trimmingCharacters(in: .whitespaces), code: temporaryCode) }
-                        }.disabled(form.pairAddress.isEmpty || form.code.isEmpty)
-                        LabeledContent("2. 휴대전화 연결") {
-                            Text("무선 디버깅 첫 화면의 IP 주소와 포트를 입력하세요.")
-                        }
-                        manualWiFi
-                    }
-                }
-                Section {
-                    DisclosureGroup("고급 연결 설정") {
-                        TextField("블루투스 주소 (선택)", text: $bluetooth, prompt: Text("00:11:22:33:44:55"))
-                        hint("주소를 지정하면 등록한 블루투스 기기가 연결돼 있을 때만 시작해요.")
-                        if !mirror.discoveredEndpoints.isEmpty {
-                            Picker("검색된 무선 주소", selection: Binding(
-                                get: { mirror.discoveredEndpoints.contains(form.address) ? form.address : "" },
-                                set: { form.address = $0 }
-                            )) {
-                                Text("주소 선택").tag("")
-                                ForEach(mirror.discoveredEndpoints, id: \.self) { Text($0).tag($0) }
+                    if mirror.devices.count > 1 || (mirror.devices.count == 1 && !hasSelectedDevice) {
+                        Picker("휴대전화", selection: $mirror.selected) {
+                            Text("기기 선택").tag("")
+                            ForEach(mirror.devices) { item in
+                                Text(item.modelName).tag(item.id)
                             }
                         }
-                        manualWiFi
-                        Button("연결 복구") { Task { await mirror.repairConnection() } }
-                            .help("활성 기기가 없다면 ADB를 다시 시작하고 검색합니다.")
+                        .disabled(mirror.running || mirror.busy)
                     }
+
+                    Divider()
+                    connectionActions
                 }
-                .disabled(mirror.busy)
+                .padding(18)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.62))
+                        .allowsHitTesting(false)
+                }
+
+                if mirror.waitingForUnlock {
+                    Label("휴대전화에서 잠금을 풀거나 ‘잠금 입력 도움’을 열어보세요.", systemImage: "lock")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
+            .frame(maxWidth: 680)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
         }
-        .formStyle(.grouped)
+    }
+
+    private var connectionTitle: String {
+        if let phone = mirror.devices.first(where: { $0.id == mirror.selected }) {
+            return phone.modelName
+        }
+        if mirror.devices.isEmpty && quickAddress != nil { return "Wi-Fi 기기를 찾았어요" }
+        return "휴대전화 연결"
+    }
+
+    private var connectionDetail: String {
+        if mirror.ready { return "미러링 중" }
+        if mirror.running { return "미러링을 시작하는 중…" }
+        if let phone = mirror.devices.first(where: { $0.id == mirror.selected }) {
+            return phone.wireless ? "Wi-Fi 연결됨" : "USB 연결됨"
+        }
+        if !mirror.devices.isEmpty { return "미러링할 기기를 선택하세요." }
+        if quickAddress != nil { return "이미 페어링했다면 바로 미러링을 시작할 수 있어요." }
+        return "USB로 연결하거나 기기를 추가해 Wi-Fi로 연결하세요."
     }
 
     private var connectionActions: some View {
@@ -385,8 +422,12 @@ struct Dashboard: View {
                 Spacer(minLength: 8)
                 Button("미러링 종료", role: .destructive, action: mirror.stop)
             } else {
-                Button("기기 새로고침") { Task { await mirror.refresh() } }
-                    .disabled(mirror.busy)
+                Button {
+                    Task { await mirror.refresh() }
+                } label: {
+                    Label("기기 새로고침", systemImage: "arrow.clockwise")
+                }
+                .disabled(mirror.busy)
                 Spacer(minLength: 8)
                 Button("미러링 시작", action: start)
                     .buttonStyle(.borderedProminent)
@@ -396,12 +437,186 @@ struct Dashboard: View {
         .buttonStyle(.bordered)
     }
 
-    private var manualWiFi: some View {
-        Group {
-            TextField("연결 주소", text: $form.address, prompt: Text("192.168.0.10:41001"))
-            Button("Wi-Fi로 연결") {
-                Task { await mirror.wireless(form.address.trimmingCharacters(in: .whitespaces)) }
-            }.disabled(form.address.isEmpty || mirror.busy)
+    private var pairingSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Wi-Fi로 기기 추가").font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
+
+            Picker("페어링 방식", selection: $form.pairingMode) {
+                Text("QR 코드").tag(PairingMode.qr)
+                Text("6자리 코드").tag(PairingMode.code)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(mirror.busy)
+            .onChange(of: form.pairingMode) { _, _ in
+                form.pairingError = nil
+            }
+
+            if form.pairingMode == .qr {
+                qrPairingContent
+            } else {
+                codePairingContent
+            }
+
+            if let error = form.pairingError {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 8) {
+                if mirror.busy {
+                    ProgressView().controlSize(.small)
+                    hint("휴대전화와 페어링하는 중…")
+                }
+                Spacer()
+                Button("취소") { form.showPairing = false }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(mirror.busy)
+                if form.pairingMode == .code {
+                    Button("페어링", action: pairWithPhone)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canPair)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 445)
+        .interactiveDismissDisabled(mirror.busy)
+        .task(id: form.pairingMode == .qr ? form.qrOffer : nil) {
+            guard form.pairingMode == .qr else { return }
+            let offer = form.qrOffer
+            form.pairingImage = offer.makeImage()
+            guard form.pairingImage != nil else {
+                form.pairingError = "QR 코드를 만들지 못했어요. 6자리 코드로 연결할 수 있어요."
+                return
+            }
+            guard let paired = await mirror.waitForQRPairing(offer), !Task.isCancelled else { return }
+            if paired { form.showPairing = false }
+            else { form.pairingError = mirror.status }
+        }
+    }
+
+    private var qrPairingContent: some View {
+        VStack(spacing: 12) {
+            Text("휴대전화의 무선 디버깅에서 ‘QR 코드로 기기 페어링’을 열고 스캔하세요.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if let image = form.pairingImage {
+                Image(nsImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 174, height: 174)
+                    .padding(14)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel("Android 무선 디버깅 페어링 QR 코드")
+            }
+            if form.pairingError == nil && !mirror.busy {
+                hint("스캔을 기다리는 중")
+            } else if form.pairingError != nil {
+                Button("새 QR 코드") {
+                    form.pairingError = nil
+                    form.qrOffer = WiFiPairingOffer()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var codePairingContent: some View {
+        VStack(spacing: 14) {
+            Text("휴대전화의 무선 디버깅에서 ‘페어링 코드로 기기 페어링’을 열고 아래에 코드를 입력하세요.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            VStack(spacing: 7) {
+                Text("6자리 코드")
+                    .font(.callout.weight(.semibold))
+                    .accessibilityHidden(true)
+                pairingCodeField
+            }
+
+            if form.showPairAddress {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("페어링 주소")
+                        .font(.callout.weight(.medium))
+                        .accessibilityHidden(true)
+                    TextField("페어링 주소", text: $form.pairAddress, prompt: Text("192.168.0.10:37001"))
+                        .accessibilityLabel("페어링 주소")
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
+                .frame(maxWidth: 300)
+            } else {
+                Button("주소 직접 입력") { form.showPairAddress = true }
+                    .buttonStyle(.link)
+                    .font(.callout)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .controlSize(.large)
+        .onSubmit(pairWithPhone)
+        .disabled(mirror.busy)
+    }
+
+    private var pairingCodeField: some View {
+        let digits = Array(form.code)
+        return HStack(spacing: 7) {
+            ForEach(0..<6) { index in
+                let filled = index < digits.count
+                let next = codeEntryFocused && index == digits.count
+                Text(filled ? String(digits[index]) : "·")
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(filled ? Color.primary : Color.secondary.opacity(0.7))
+                    .frame(width: 42, height: 48)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(next ? accent : Color(nsColor: .separatorColor), lineWidth: next ? 2 : 1)
+                    }
+            }
+        }
+        .accessibilityHidden(true)
+        .overlay {
+            TextField("6자리 코드", text: $form.code)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .accessibilityLabel("6자리 코드")
+                .focused($codeEntryFocused)
+                .foregroundStyle(.clear)
+                .opacity(0.02)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { codeEntryFocused = true }
+                .onAppear { codeEntryFocused = true }
+                .onChange(of: form.code) { _, value in
+                    let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                    if value != digits { form.code = digits }
+                }
+        }
+    }
+
+    private var canPair: Bool {
+        let address = form.pairAddress.trimmingCharacters(in: .whitespaces)
+        return !mirror.busy && form.code.count == 6
+            && (!form.showPairAddress || MirrorSession.validEndpoint(address))
+    }
+
+    private func pairWithPhone() {
+        guard canPair else { return }
+        let address = form.showPairAddress ? form.pairAddress.trimmingCharacters(in: .whitespaces) : ""
+        let code = form.code
+        form.pairingError = nil
+        Task {
+            if await mirror.pairWireless(address, code: code) {
+                form.showPairing = false
+            } else {
+                form.pairingError = mirror.status
+            }
         }
     }
 
@@ -585,8 +800,6 @@ struct Dashboard: View {
     }
 
     private var quickAddress: String? {
-        let manuallyEntered = form.address.trimmingCharacters(in: .whitespaces)
-        if MirrorSession.validEndpoint(manuallyEntered) { return manuallyEntered }
         if mirror.devices.isEmpty && mirror.discoveredEndpoints.count == 1 {
             return mirror.discoveredEndpoints[0]
         }
@@ -602,7 +815,7 @@ struct Dashboard: View {
             await mirror.start(width: Int(width), placement: placement, opacity: opacity,
                                screenOff: screenOff, top: top, mouseBack: mouseBack, mouseForward: mouseForward,
                                command: command, hangul: hangul, stableTyping: stableTyping,
-                               escape: escape, bluetooth: bluetooth,
+                               escape: escape,
                                quality: quality, audio: audio, wakeKey: wakeKey)
         }
     }

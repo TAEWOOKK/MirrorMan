@@ -178,14 +178,17 @@ enum Bridge {
         return Array(Set(endpoints)).sorted()
     }
 
-    static func bonjourEndpoints() async -> [String] {
+    static func bonjourEndpoints(serviceType: String = "_adb-tls-connect._tcp",
+                                 matchingInstance: (String) -> Bool = { _ in true }) async -> [String] {
         let dns = URL(fileURLWithPath: "/usr/bin/dns-sd")
-        let records = await run(dns, ["-Z", "_adb-tls-connect._tcp", "local."], timeout: 1.5)
+        let records = await run(dns, ["-Z", serviceType, "local."], timeout: 1.5)
         let services = records.split(separator: "\n").compactMap { line -> (String, Int)? in
             let fields = line.split(whereSeparator: \.isWhitespace)
-            guard fields.count >= 6, fields[0].hasSuffix("._adb-tls-connect._tcp"),
+            let suffix = "." + serviceType
+            guard fields.count >= 6, fields[0].hasSuffix(suffix),
                   fields[1] == "SRV", let port = Int(fields[4]), (1...65535).contains(port),
-                  fields[5].hasSuffix(".local.") else { return nil }
+                  fields[5].hasSuffix(".local."),
+                  matchingInstance(String(fields[0].dropLast(suffix.count))) else { return nil }
             return (String(fields[5]), port)
         }
         return await withTaskGroup(of: [String].self, returning: [String].self) { group in
@@ -341,24 +344,10 @@ final class MirrorSession: ObservableObject {
         if report {
             status = devices.isEmpty
                 ? (discoveredEndpoints.isEmpty
-                    ? "ADB 기기를 찾지 못했어요. 폰의 무선 디버깅 첫 화면에 표시된 연결 주소를 입력하세요."
-                    : "무선 디버깅이 검색됐어요. 폰에 표시된 주소와 일치하는 항목을 선택하세요.")
-                : "연결할 휴대전화를 선택하세요."
+                    ? "기기를 찾지 못했어요. USB를 확인하거나 ‘기기 추가’에서 Wi-Fi로 연결하세요."
+                    : "무선 디버깅 기기를 찾았어요. 처음 연결한다면 ‘기기 추가’를 누르세요.")
+                : (selected.isEmpty ? "연결할 휴대전화를 선택하세요." : "미러링을 시작할 수 있어요.")
         }
-    }
-
-    func repairConnection() async {
-        guard let adb = Bridge.adb, !busy, !running else { return }
-        busy = true
-        defer { busy = false }
-        let active = Bridge.devices(await Bridge.run(adb, ["devices", "-l"]))
-        guard active.isEmpty else {
-            await refresh()
-            return
-        }
-        _ = await Bridge.run(adb, ["kill-server"])
-        _ = await Bridge.run(adb, ["start-server"])
-        await refresh()
     }
 
     static func validEndpoint(_ text: String) -> Bool {
@@ -368,65 +357,126 @@ final class MirrorSession: ObservableObject {
         return octets.count == 4 && octets.allSatisfy { UInt8($0) != nil }
     }
 
-    func wireless(_ address: String, code: String? = nil) async {
-        guard let adb = Bridge.adb, !busy, !running else { return }
-        guard Self.validEndpoint(address) else {
-            status = "폰에 표시된 IPv4 주소와 포트를 입력하세요."
-            return
+    private func pairingEndpoints(_ adb: URL, matching instance: (String) -> Bool) async -> [String] {
+        let services = await Bridge.run(adb, ["mdns", "services"], timeout: 2)
+        let known = WiFiPairingOffer.endpoints(in: services, matching: instance).filter(Self.validEndpoint)
+        if !known.isEmpty { return known }
+        return await Bridge.bonjourEndpoints(serviceType: WiFiPairingOffer.serviceType, matchingInstance: instance)
+            .filter(Self.validEndpoint)
+    }
+
+    func waitForQRPairing(_ offer: WiFiPairingOffer) async -> Bool? {
+        if Bridge.adb == nil { await refresh(report: false) }
+        guard let adb = Bridge.adb else {
+            status = "Android 연결 도구를 준비한 뒤 새 QR 코드를 만들어 주세요."
+            return false
         }
-        if let code, code.range(of: "^[0-9]{6}$", options: .regularExpression) == nil {
-            status = "폰에 표시된 페어링 코드 6자리를 입력하세요."
-            return
+        let deadline = ContinuousClock.now + .seconds(90)
+        while !Task.isCancelled && ContinuousClock.now < deadline {
+            let endpoints = await pairingEndpoints(adb) { $0 == offer.serviceName }
+            guard !Task.isCancelled else { return nil }
+            if endpoints.count == 1 {
+                return await finishPairing(adb, address: endpoints[0], password: offer.password)
+            }
+            try? await Task.sleep(for: .milliseconds(750))
         }
+        guard !Task.isCancelled else { return nil }
+        status = "QR 코드가 만료됐어요. 휴대전화와 Mac이 같은 Wi-Fi에 연결됐는지 확인해 주세요."
+        return false
+    }
+
+    func pairWireless(_ address: String, code: String) async -> Bool {
+        guard !busy, !running else { return false }
+        guard let adb = Bridge.adb else {
+            status = "Android 연결 도구를 준비한 뒤 다시 시도하세요."
+            return false
+        }
+        guard (address.isEmpty || Self.validEndpoint(address)),
+              code.range(of: "^[0-9]{6}$", options: .regularExpression) != nil else {
+            status = "폰에 표시된 6자리 코드와 페어링 주소를 확인하세요."
+            return false
+        }
+
+        if !address.isEmpty {
+            return await finishPairing(adb, address: address, password: code)
+        }
+
+        busy = true
+        let endpoints = await pairingEndpoints(adb) { $0.hasPrefix("adb-") }
+        busy = false
+        guard endpoints.count == 1 else {
+            status = endpoints.isEmpty
+                ? "페어링 화면을 열어둔 뒤 다시 시도하거나, 폰에 표시된 페어링 주소를 입력하세요."
+                : "페어링할 기기가 여러 대예요. 연결할 폰의 페어링 주소를 입력하세요."
+            return false
+        }
+        return await finishPairing(adb, address: endpoints[0], password: code)
+    }
+
+    private func finishPairing(_ adb: URL, address: String, password: String) async -> Bool {
+        guard !busy, !running, !Task.isCancelled else { return false }
         busy = true
         defer { busy = false }
-        if let code {
-            let result = await Bridge.run(adb, ["pair", address], input: code + "\n")
-            status = result.contains("Successfully paired")
-                ? "페어링 완료. 무선 디버깅 첫 화면의 주소로 연결하세요."
-                : "페어링에 실패했어요. 코드 화면을 열어둔 상태에서 다시 시도하세요."
+
+        let result = await Bridge.run(adb, ["pair", address], input: password + "\n")
+        guard result.contains("Successfully paired") else {
+            status = "페어링에 실패했어요. 폰의 페어링 화면을 열어둔 상태에서 다시 시도하세요."
+            return false
+        }
+
+        let hostPrefix = address.prefix(while: { $0 != ":" }) + ":"
+        let serviceID = result.range(of: #"(?<=\[guid=)[^\]\s]+"#, options: .regularExpression)
+            .map { String(result[$0]) }
+        func matches(_ device: AndroidDevice) -> Bool {
+            device.wireless && (device.id.hasPrefix(hostPrefix)
+                || serviceID.map { device.id == $0 + "._adb-tls-connect._tcp" } == true)
+        }
+
+        await refresh(report: false)
+        if !devices.contains(where: matches), !discoveredEndpoints.contains(where: { $0.hasPrefix(hostPrefix) }) {
+            try? await Task.sleep(for: .milliseconds(350))
+            await refresh(report: false)
+        }
+        if !devices.contains(where: matches),
+           let endpoint = discoveredEndpoints.first(where: { $0.hasPrefix(hostPrefix) }) {
+            _ = await Bridge.run(adb, ["connect", endpoint], timeout: 5)
+            await refresh(report: false, preferred: endpoint)
+        }
+        if let phone = devices.first(where: matches) {
+            selected = phone.id
+            status = "Wi-Fi 연결 완료. 미러링을 시작할 수 있어요."
         } else {
-            let result = await Bridge.run(adb, ["connect", address])
-            await refresh(report: false, preferred: address)
-            if devices.contains(where: { $0.id == address }) {
-                selected = address
-                status = "Wi-Fi 연결 완료. 미러링을 시작할 수 있어요."
-            } else {
-                let reason = result.lowercased()
-                if reason.contains("authenticate") || reason.contains("unauthorized") {
-                    status = "이 맥과 폰을 먼저 페어링하세요."
-                } else if reason.contains("refused") {
-                    status = "폰이 이 포트에서 응답하지 않아요. 무선 디버깅 첫 화면의 현재 포트를 확인하세요."
-                } else if reason.contains("timed out") || reason.contains("no route") {
-                    status = "폰에 도달하지 못했어요. 같은 Wi-Fi인지, 기기끼리 통신할 수 있는지 확인하세요."
-                } else {
-                    status = "Wi-Fi 연결 실패. 폰의 무선 디버깅과 현재 연결 주소를 확인하세요."
-                }
-            }
+            status = "페어링 완료. 휴대전화가 나타나지 않으면 ‘기기 새로고침’을 누르세요."
+        }
+        return true
+    }
+
+    func wireless(_ address: String) async {
+        guard let adb = Bridge.adb, !busy, !running, Self.validEndpoint(address) else { return }
+        busy = true
+        defer { busy = false }
+
+        let result = await Bridge.run(adb, ["connect", address])
+        await refresh(report: false, preferred: address)
+        if devices.contains(where: { $0.id == address }) {
+            selected = address
+            status = "Wi-Fi 연결 완료. 미러링을 시작할 수 있어요."
+        } else if result.localizedCaseInsensitiveContains("authenticate")
+                    || result.localizedCaseInsensitiveContains("unauthorized") {
+            status = "먼저 ‘기기 추가’에서 이 Mac과 휴대전화를 페어링하세요."
+        } else {
+            status = "Wi-Fi 연결을 확인할 수 없어요. 같은 Wi-Fi에서 무선 디버깅을 켠 뒤 다시 시도하세요."
         }
     }
 
     func start(width: Int, placement: String, opacity: Double, screenOff: Bool,
                top: Bool, mouseBack: Bool, mouseForward: Bool, command: Bool, hangul: Bool,
                stableTyping: Bool, escape: Bool,
-               bluetooth: String, quality: VideoQuality, audio: Bool, wakeKey: PhoneWakeKey) async {
+               quality: VideoQuality, audio: Bool, wakeKey: PhoneWakeKey) async {
         guard !running, !busy, let adb = Bridge.adb, !selected.isEmpty else { return }
         busy = true
         defer { busy = false }
         let target = selected
-        let bt = bluetooth.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        if !bt.isEmpty {
-            let info = await Bridge.run(URL(fileURLWithPath: "/usr/sbin/system_profiler"), ["SPBluetoothDataType"])
-            guard bt.range(of: "^([0-9A-F]{2}:){5}[0-9A-F]{2}$", options: .regularExpression) != nil,
-                  let connected = info.components(separatedBy: "\n      Connected:\n").dropFirst().first,
-                  connected.components(separatedBy: "\n      Not Connected:").first?
-                    .split(separator: "\n").contains(where: {
-                        $0.trimmingCharacters(in: .whitespaces).uppercased() == "ADDRESS: \(bt)"
-                    }) == true else {
-                status = "등록한 블루투스 기기가 연결되어 있는지 확인하세요."
-                return
-            }
-        }
         guard let phone = devices.first(where: { $0.id == target }),
               await Bridge.run(adb, ["-s", target, "get-state"]) == "device" else {
             status = "선택한 휴대전화가 연결되어 있지 않아요."

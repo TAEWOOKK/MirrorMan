@@ -9,7 +9,6 @@ output="$(cd "$(dirname "$output")" && pwd)/$(basename "$output")"
 mkdir -p .build
 build="$root/.build"
 engine_version=5.1
-app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' App/Info.plist)"
 archive="$build/scrcpy-$engine_version.tar.gz"
 checksum=af919613f5676cd5310e5b0a4a9bbf58f8f34dd35ff34f00d3ba5f2d93958763
 if [ ! -f "$archive" ]; then
@@ -61,20 +60,7 @@ ditto App/GuideImages "$contents/Resources/GuideImages"
 swiftc -O -target "$(uname -m)-apple-macos14.0" App/*.swift -o "$contents/MacOS/MirrorMan"
 swift scripts/icon.swift docs/brand/mirrorman-mark.png "$staging/MirrorMan.iconset"
 iconutil -c icns "$staging/MirrorMan.iconset" -o "$contents/Resources/MirrorMan.icns"
-xattr -cr "$app"
-for library in "$contents/Frameworks/"*.dylib; do
-    codesign --force --sign - "$library"
-done
-codesign --force --sign - "$contents/Resources/Engine/scrcpy"
-codesign --force --sign - "$app"
-codesign --verify --deep --strict "$app"
-swift scripts/icon.swift docs/brand/mirrorman-mark.png "$staging/Installer.iconset" installer
-iconutil -c icns "$staging/Installer.iconset" -o "$volume/.VolumeIcon.icns"
-xcrun SetFile -a C "$volume"
-ln -s /Applications "$volume/Applications"
-hdiutil create -volname MirrorMan -srcfolder "$volume" -format UDZO -ov "$output"
-swift scripts/style-dmg.swift "$output" "$volume/.VolumeIcon.icns" "$app_version"
-hdiutil verify "$output"
+scripts/package-dmg.sh "$app" "$output"
 ditto --noextattr "$app" "$build/MirrorMan.app"
 source_package="$staging/source-package"
 mkdir -p "$source_package/archives" "$source_package/scripts" "$source_package/Engine"

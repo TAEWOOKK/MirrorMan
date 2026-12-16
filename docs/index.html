@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="MirrorMan으로 Android 화면을 Mac에 띄우고 키보드와 마우스로 조작하세요.">
+  <title>MirrorMan — Android 화면을 Mac 옆에</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      color: #f2f5fc;
+      background: #10141c;
+      --muted: #aeb9cd;
+      --line: #303a4b;
+      --blue: #a8c8ff;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    a { color: var(--blue); text-underline-offset: .22em; }
+    a:focus-visible { outline: 3px solid #d3e3ff; outline-offset: 5px; }
+    .wrap { width: min(calc(100% - 48px), 1152px); margin-inline: auto; }
+    header, footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      align-items: center;
+      padding-block: 23px;
+      border-color: var(--line);
+      border-style: solid;
+      border-width: 0 0 1px;
+    }
+    header a { font-weight: 650; text-decoration: none; }
+    .brand { color: inherit; letter-spacing: -.03em; font-size: 1.22rem; }
+    .hero {
+      display: grid;
+      grid-template-columns: 5fr 7fr;
+      gap: clamp(24px, 4vw, 60px);
+      align-items: center;
+      padding-block: clamp(44px, 8vw, 108px);
+    }
+    h1 { font-size: clamp(2.45rem, 5vw, 4.3rem); line-height: 1.13; margin: 0; letter-spacing: -.068em; }
+    h1 span { color: var(--blue); display: block; }
+    p { line-height: 1.6; color: var(--muted); }
+    .lead { font-size: 1.13rem; margin: 20px 0 25px; }
+    .download {
+      display: inline-block;
+      border-radius: 10px;
+      text-decoration: none;
+      padding: 14px 20px;
+      font-weight: 750;
+      color: #10203b;
+      background: var(--blue);
+    }
+    .download:hover { background: #cde0ff; }
+    .platform, figcaption { font-size: .84rem; color: var(--muted); margin-block: 11px 0; }
+    figure { margin: 0; min-width: 0; }
+    img { width: 100%; display: block; height: auto; border: 1px solid var(--line); border-radius: 16px; }
+    .hero img { box-shadow: 0 20px 50px #080b12a0; }
+    .pairing {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: clamp(24px, 5vw, 64px);
+      align-items: center;
+      border-top: 1px solid var(--line);
+      padding-block: clamp(38px, 7vw, 78px);
+    }
+    h2 { font-size: clamp(1.75rem, 3.7vw, 2.85rem); letter-spacing: -.056em; margin: 0; }
+    .pairing p { max-width: 39ch; }
+    footer { border-width: 1px 0 0; font-size: .875rem; }
+    footer p { margin: 0; }
+    @media (max-width: 780px) {
+      .hero, .pairing { grid-template-columns: minmax(0, 1fr); }
+      .wrap { width: min(calc(100% - 36px), 640px); }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      @keyframes appear { from { opacity: 0; transform: translateY(10px); } }
+      .hero figure { animation: appear .46s ease-out both; }
+      .download { transition: background-color .15s; }
+    }
+  </style>
+</head>
+<body>
+  <header class="wrap">
+    <a class="brand" href="./">MirrorMan</a>
+    <a href="https://github.com/TAEWOOKK/MirrorMan">GitHub</a>
+  </header>
+  <main class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div>
+        <h1 id="hero-title">Android 화면을 <span>Mac 옆에.</span></h1>
+        <p class="lead">휴대전화 화면을 작은 창에 띄우고, 쓰던 키보드와 마우스로 조작하세요.</p>
+        <a class="download" href="https://github.com/TAEWOOKK/MirrorMan/releases/latest/download/MirrorMan.dmg">Mac용 DMG 다운로드</a>
+        <p class="platform">Apple Silicon · macOS 14 이상</p>
+      </div>
+      <figure>
+        <img src="images/mirrorman-demo.png" width="948" height="615" alt="MirrorMan 연결 창 옆에 열린 Galaxy Z Flip7 디스플레이 설정">
+        <figcaption>Galaxy Z Flip7 실기기 캡처</figcaption>
+      </figure>
+    </section>
+    <section class="pairing" aria-labelledby="pairing-title">
+      <div>
+        <h2 id="pairing-title">QR 한 번으로 연결</h2>
+        <p>같은 Wi-Fi에서 QR을 스캔하세요. 6자리 코드와 USB 연결도 지원합니다. 창을 원하는 위치에 놓고 카카오톡이나 인스타그램에 Mac 키보드로 답장할 수 있어요.</p>
+        <a href="https://github.com/TAEWOOKK/MirrorMan/blob/main/docs/guide.md">사용 가이드 보기</a>
+      </div>
+      <img src="images/mirrorman-pairing.png" width="550" height="430" loading="lazy" alt="Wi-Fi 기기 추가 화면에 나란히 표시된 6개의 페어링 코드 입력칸">
+    </section>
+  </main>
+  <footer class="wrap">
+    <p>현재 배포본은 Apple 공증 전이라 macOS에서 실행 경고가 표시될 수 있습니다.</p>
+    <a href="https://github.com/TAEWOOKK/MirrorMan/releases/latest">릴리스 정보</a>
+  </footer>
+</body>
+</html>
