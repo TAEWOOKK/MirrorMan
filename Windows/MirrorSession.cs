@@ -4,7 +4,6 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
 
 namespace MirrorMan.Windows;
 
@@ -18,23 +17,29 @@ internal sealed partial class MirrorSession : IDisposable
     private Preferences options;
     private string? sendRevision;
     private ulong powerRevision, guideRevision;
-    private bool screenOff, guideVisible;
+    private bool screenOff, guideVisible, automaticGuide, waitingForUnlock, turnScreenOff;
+    private bool powerUpdatedByUser;
+    private bool? isPatternCredential;
     private bool patternDismissed;
     private bool wasFocused;
-    private readonly (double X, double Y, double StepX, double StepY) flipGrid =
-        (539.5 / 1080, 1859.5 / 2520, 223.0 / 1080, 223.0 / 2520);
-    private (double X, double Y, double StepX, double StepY)? patternGrid;
+    private PatternGrid patternGrid;
     private Task? monitor;
+    private KakaoKeyboard? kakaoKeyboard;
+    private bool ready;
 
     public event Action<string>? Status;
     public event Action? Ended;
-    public bool ScreenOff => screenOff;
+    public bool CanWakePhone => screenOff || waitingForUnlock;
+    public bool GuideVisible => guideVisible;
+    public PatternGrid GuideGrid => patternGrid;
 
     public MirrorSession(AndroidBridge bridge, AndroidDevice device, Preferences options)
     {
         this.bridge = bridge;
         this.device = device;
         this.options = options;
+        patternGrid = PatternGrid.For(device);
+        turnScreenOff = !options.KeepPhoneScreen;
     }
 
     public async Task Start(CancellationToken token)
@@ -143,8 +148,13 @@ internal sealed partial class MirrorSession : IDisposable
     {
         if (line == "SIDEFLIP_READY" || !bridge.Patched && line.StartsWith("INFO: Renderer", StringComparison.Ordinal))
         {
+            ready = true;
             Status?.Invoke("미러링 중");
-            if (bridge.Patched) _ = WatchPhone();
+            if (bridge.Patched)
+            {
+                _ = Perform(() => { UpdateKakaoKeyboard(); return Task.CompletedTask; });
+                _ = WatchPhone();
+            }
         }
         else if (line == "SIDEFLIP_WAKE") _ = Perform(Wake);
         else if (line == "SIDEFLIP_ENTER_CANCEL") sendRevision = null;
@@ -184,7 +194,26 @@ internal sealed partial class MirrorSession : IDisposable
         var enabled = Channel("enter-enabled");
         if (updated.KakaoEnter || updated.InstagramEnter) Write("enter-enabled", "");
         else File.Delete(enabled);
-        if (guideVisible) WritePattern(true);
+        UpdateKakaoKeyboard();
+        if (automaticGuide && !updated.AutoPatternGuide)
+        {
+            automaticGuide = false;
+            WritePattern(false);
+        }
+        else if (guideVisible) WritePattern(true);
+    }
+
+    private void UpdateKakaoKeyboard()
+    {
+        if (ready && options.KakaoKeyboard)
+        {
+            kakaoKeyboard ??= new(bridge.AdbPath, device.Id);
+        }
+        else
+        {
+            kakaoKeyboard?.Dispose();
+            kakaoKeyboard = null;
+        }
     }
 
     public void SetOpacity(double value)
@@ -194,13 +223,25 @@ internal sealed partial class MirrorSession : IDisposable
 
     public Task SetPower() => Perform(async () =>
     {
-        if (screenOff) await Wake();
-        else if (await Locked() == false) WritePower(false);
-        else Status?.Invoke("폰에서 잠금을 푼 뒤 화면 끄기를 다시 눌러주세요.");
+        if (CanWakePhone) await Wake();
+        else
+        {
+            powerUpdatedByUser = true;
+            if (await Locked() == false) WritePower(false);
+            else
+            {
+                turnScreenOff = true;
+                waitingForUnlock = true;
+                Status?.Invoke("폰에서 잠금을 풀면 폰 화면을 끌게요.");
+            }
+        }
     });
 
     private async Task Wake()
     {
+        powerUpdatedByUser = true;
+        waitingForUnlock = false;
+        turnScreenOff = false;
         await Shell("input keyevent KEYCODE_WAKEUP", lifetime.Token);
         WritePower(true);
     }
@@ -218,6 +259,7 @@ internal sealed partial class MirrorSession : IDisposable
         if (guideVisible)
         {
             patternDismissed = true;
+            automaticGuide = false;
             WritePattern(false);
             return;
         }
@@ -227,28 +269,52 @@ internal sealed partial class MirrorSession : IDisposable
             Status?.Invoke("휴대전화가 잠겨 있을 때 패턴 가이드를 사용할 수 있어요.");
             return;
         }
-        patternGrid = await MeasurePattern();
-        if (patternGrid == null && device.Name != "Galaxy Z Flip7")
-        {
-            Status?.Invoke("패턴 점 위치를 확인하지 못했어요. 휴대전화에서 직접 입력하세요.");
-            return;
-        }
-        patternGrid ??= flipGrid;
+        patternGrid = await MeasurePattern() ?? PatternGrid.For(device);
+        automaticGuide = false;
         WritePattern(true);
         Status?.Invoke("미러링 창의 점을 따라 드래그하세요.");
     });
 
     private void WritePattern(bool visible)
     {
-        if (patternGrid is not { } grid) return;
+        var grid = patternGrid.Adjusted(options.PatternCenter, options.PatternGap);
         guideVisible = visible;
         Write("guide", $"{++guideRevision} {(visible ? 1 : 0)} {Number(grid.X)} {Number(grid.Y)} {Number(grid.StepX)} {Number(grid.StepY)} {(options.ShowPatternTrace ? 1 : 0)}");
     }
 
+    private async Task<bool> PatternPrompt() => (await Shell(
+        "dumpsys activity service com.android.systemui/.SystemUIService KeyguardSecUpdateMonitorImpl | grep -m 1 'mPrimaryBouncerFullyShown=true'",
+        lifetime.Token)).Length > 0;
+
+    private async Task TrackPattern()
+    {
+        if (!options.AutoPatternGuide) return;
+        if (!await PatternPrompt())
+        {
+            if (automaticGuide && guideVisible) WritePattern(false);
+            automaticGuide = false;
+            patternDismissed = false;
+            isPatternCredential = null;
+            return;
+        }
+        if (guideVisible || patternDismissed) return;
+        isPatternCredential ??= (await Shell("""
+            user=$(am get-current-user) &&
+            dumpsys lock_settings 2>/dev/null | awk -v user="$user" '
+            $1 == "User" && $2 ~ /^[0-9]+$/ && NF == 2 { current = ($2 == user) }
+            current && $1 == "CredentialType:" { print $2; exit }'
+            """, lifetime.Token)) == "PATTERN";
+        if (isPatternCredential != true) return;
+        var measured = await MeasurePattern();
+        if (!options.AutoPatternGuide || guideVisible || patternDismissed || !await PatternPrompt()) return;
+        patternGrid = measured ?? PatternGrid.For(device);
+        automaticGuide = true;
+        WritePattern(true);
+        Status?.Invoke("패턴 입력 화면을 감지했어요.");
+    }
+
     private async Task WatchPhone()
     {
-        var turnScreenOff = !options.KeepPhoneScreen;
-        string? imeSetting = null;
         try
         {
             while (!lifetime.IsCancellationRequested)
@@ -258,49 +324,27 @@ internal sealed partial class MirrorSession : IDisposable
                 if (locked == false)
                 {
                     patternDismissed = false;
+                    automaticGuide = false;
+                    isPatternCredential = null;
+                    waitingForUnlock = false;
                     if (guideVisible) WritePattern(false);
                     if (turnScreenOff) { WritePower(false); turnScreenOff = false; }
                 }
-                else if (locked == true && !guideVisible && !patternDismissed && device.Name == "Galaxy Z Flip7")
+                else if (locked == true)
                 {
-                    var prompt = await Shell("dumpsys activity service com.android.systemui/.SystemUIService KeyguardSecUpdateMonitorImpl | grep -m 1 'mPrimaryBouncerFullyShown=true'", lifetime.Token);
-                    if (prompt.Length > 0 && await MeasurePattern() is { } measured)
+                    if (turnScreenOff && !powerUpdatedByUser && !waitingForUnlock)
                     {
-                        patternGrid = measured;
-                        WritePattern(true);
+                        waitingForUnlock = true;
+                        Status?.Invoke("폰에서 잠금을 풀면 폰 화면을 끌게요.");
                     }
+                    await TrackPattern();
                 }
 
                 var focused = OwnWindowFocused();
-                if (options.KakaoKeyboard || imeSetting != null || (options.KakaoAway && wasFocused && !focused))
+                if (options.KakaoAway && wasFocused && !focused && locked == false &&
+                    ForegroundIs(await Foreground(), "com.kakao.talk") && !OwnWindowFocused())
                 {
-                    var activity = await Foreground();
-                    if (ForegroundIs(activity, "com.kakao.talk"))
-                    {
-                        if (options.KakaoAway && wasFocused && !focused && locked == false)
-                        {
-                            await Shell("input keyevent KEYCODE_HOME", lifetime.Token);
-                        }
-                        if (options.KakaoKeyboard && locked == false && imeSetting == null)
-                        {
-                            var original = await Shell("settings get secure show_ime_with_hard_keyboard", lifetime.Token);
-                            if (original is "1" or "null")
-                            {
-                                imeSetting = original;
-                                await Shell("settings put secure show_ime_with_hard_keyboard 0", lifetime.Token);
-                            }
-                        }
-                    }
-                    else if (imeSetting != null)
-                    {
-                        await RestoreIme(imeSetting, lifetime.Token);
-                        imeSetting = null;
-                    }
-                    if ((!options.KakaoKeyboard || locked != false) && imeSetting != null)
-                    {
-                        await RestoreIme(imeSetting, lifetime.Token);
-                        imeSetting = null;
-                    }
+                    await Shell("input keyevent KEYCODE_HOME", lifetime.Token);
                 }
                 wasFocused = focused;
                 await Task.Delay(locked == true ? 750 : 1500, lifetime.Token);
@@ -308,11 +352,6 @@ internal sealed partial class MirrorSession : IDisposable
         }
         catch (OperationCanceledException) { }
         catch (IOException error) { Status?.Invoke(error.Message); }
-        finally
-        {
-            if (imeSetting != null)
-                try { await RestoreIme(imeSetting, CancellationToken.None); } catch (IOException) { }
-        }
     }
 
     private bool OwnWindowFocused()
@@ -324,13 +363,6 @@ internal sealed partial class MirrorSession : IDisposable
     [LibraryImport("user32.dll")] private static partial IntPtr GetForegroundWindow();
     [LibraryImport("user32.dll")] private static partial uint GetWindowThreadProcessId(IntPtr hwnd, out uint id);
 
-    private async Task RestoreIme(string previous, CancellationToken token)
-    {
-        var value = await Shell("settings get secure show_ime_with_hard_keyboard", token);
-        if (value == "0") await Shell(previous == "null" ? "settings delete secure show_ime_with_hard_keyboard" :
-            "settings put secure show_ime_with_hard_keyboard 1", token);
-    }
-
     private async Task<bool?> Locked()
     {
         var line = await Shell("dumpsys trust | grep -m 1 '(current):'", lifetime.Token);
@@ -338,7 +370,7 @@ internal sealed partial class MirrorSession : IDisposable
         return check.Success ? check.Groups[1].Value == "1" : null;
     }
 
-    private async Task<(double, double, double, double)?> MeasurePattern()
+    private async Task<PatternGrid?> MeasurePattern()
     {
         const string command = """
             uiautomator dump /dev/tty 2>/dev/null | awk '{
@@ -355,16 +387,7 @@ internal sealed partial class MirrorSession : IDisposable
               v=substr(node,RSTART,RLENGTH); gsub(/[^0-9]+/," ",v); return v
             }'
             """;
-        var values = Regex.Matches(await Shell(command, lifetime.Token), @"\d+").Select(x => double.Parse(x.Value, CultureInfo.InvariantCulture)).ToArray();
-        if (values.Length != 8) return null;
-        var width = values[2] - values[0];
-        var height = values[3] - values[1];
-        if (width <= 0 || height <= width || values[4] < values[0] || values[5] < values[1] ||
-            values[6] > values[2] || values[7] > values[3]) return null;
-        var stepX = (values[6] - values[4]) / (3 * width);
-        var stepY = (values[7] - values[5]) / (3 * height);
-        return stepX is >= .05 and <= .40 && stepY is >= .02 and <= .30
-            ? (((values[4] + values[6]) / 2 - values[0]) / width, ((values[5] + values[7]) / 2 - values[1]) / height, stepX, stepY) : null;
+        return PatternGrid.Parse(await Shell(command, lifetime.Token));
     }
 
     private Task<string> Foreground() => Shell(
@@ -386,53 +409,22 @@ internal sealed partial class MirrorSession : IDisposable
         if (sendRevision != revision || !options.InstagramEnter) return;
         var dump = await Shell("uiautomator dump /dev/tty", lifetime.Token, 3);
         if (sendRevision != revision) return;
-        var rangeStart = dump.IndexOf("<hierarchy", StringComparison.Ordinal);
-        var rangeEnd = dump.LastIndexOf("</hierarchy>", StringComparison.Ordinal);
-        if (rangeStart < 0 || rangeEnd < rangeStart) return;
-        var xml = XDocument.Parse(dump[rangeStart..(rangeEnd + 12)]);
-        var nodes = xml.Descendants("node").Where(node => (string?)node.Attribute("package") == "com.instagram.android").ToArray();
-        if (!nodes.Any(node => (string?)node.Attribute("focused") == "true" &&
-            ((string?)node.Attribute("class"))?.EndsWith("EditText", StringComparison.Ordinal) == true)) return;
-        var targets = nodes.Where(node => (string?)node.Attribute("clickable") == "true" &&
-            (string?)node.Attribute("enabled") == "true" &&
-            new[] { (string?)node.Attribute("content-desc"), (string?)node.Attribute("text") }
-                .Any(label => label is "Send" or "보내기" or "전송")).Take(2).ToArray();
-        if (targets.Length != 1) return;
-        var bounds = Regex.Matches((string?)targets[0].Attribute("bounds") ?? "", @"\d+").Select(m => int.Parse(m.Value)).ToArray();
-        if (bounds.Length != 4 || !ForegroundIs(await Foreground(), "com.instagram.android") || sendRevision != revision) return;
+        if (InstagramComposer.SendPoint(dump) is not { } point ||
+            !ForegroundIs(await Foreground(), "com.instagram.android") || sendRevision != revision)
+        {
+            if (sendRevision == revision) Status?.Invoke("인스타 DM 전송 버튼을 확인하지 못했어요. 화면에서 직접 눌러주세요.");
+            return;
+        }
         sendRevision = null;
-        await Shell($"input tap {(bounds[0] + bounds[2]) / 2} {(bounds[1] + bounds[3]) / 2}", lifetime.Token);
+        await Shell($"input tap {point.X} {point.Y}", lifetime.Token);
     }
 
     private async Task DropFile(string path)
     {
-        const string download = "content://media/external_primary/downloads";
-        var name = Path.GetFileName(path);
-        var directory = $"Download/MirrorMan/{Guid.NewGuid():N}/";
-        Func<string, string> quote = AndroidShell.Quote;
-        var type = "application/octet-stream";
-        var insert = await Shell($"content insert --uri {download} --bind {quote("_display_name:s:" + name)} --bind mime_type:s:{type} --bind {quote("relative_path:s:" + directory)} --bind is_pending:i:1", lifetime.Token);
-        if (insert.Contains("Error", StringComparison.OrdinalIgnoreCase)) throw new IOException("폰에 파일을 준비하지 못했어요.");
-        var row = await Shell($"content query --uri '{download}?includePending=1' --projection _id --where {quote($"relative_path='{directory}'")}", lifetime.Token);
-        var match = Regex.Match(row, @"\b_id=(\d+)\b");
-        if (!match.Success) throw new IOException("폰에 파일을 준비하지 못했어요.");
-        var uri = download + "/" + match.Groups[1].Value;
-        bool published = false;
-        try
-        {
-            await using var contents = File.OpenRead(path);
-            await AndroidShell.Upload(bridge.AdbPath, device.Id, uri, contents, lifetime.Token);
-            var result = await Shell($"content update --uri {uri} --bind is_pending:i:0", lifetime.Token);
-            if (result.Contains("Error", StringComparison.OrdinalIgnoreCase)) throw new IOException("파일의 게시를 완료하지 못했어요.");
-            published = true;
-            if (options.KakaoFileShare)
-                await Shell($"am start -a android.intent.action.SEND -d {uri} -t {type} --eu android.intent.extra.STREAM {uri} --grant-read-uri-permission -p com.kakao.talk", lifetime.Token);
-            Status?.Invoke("폰의 다운로드 → MirrorMan에 파일을 복사했어요.");
-        }
-        finally
-        {
-            if (!published) await Shell($"content delete --uri {uri}", CancellationToken.None);
-        }
+        var file = await AndroidFileDrop.Copy(bridge, device.Id, path, lifetime.Token);
+        if (!options.KakaoFileShare) Status?.Invoke("폰의 다운로드 → MirrorMan에 파일을 복사했어요.");
+        else if (await file.OpenKakao(bridge, device.Id, lifetime.Token)) Status?.Invoke("카톡 공유 화면에서 채팅방을 선택하세요.");
+        else Status?.Invoke("파일은 복사했어요. 카톡에서 다운로드 → MirrorMan의 파일을 첨부하세요.");
     }
 
     private Task<string> Shell(string command, CancellationToken token, int seconds = 4) =>
@@ -469,6 +461,8 @@ internal sealed partial class MirrorSession : IDisposable
             catch (InvalidOperationException) { }
         }
         lifetime.Cancel();
+        kakaoKeyboard?.Dispose();
+        kakaoKeyboard = null;
         _ = Cleanup();
     }
 

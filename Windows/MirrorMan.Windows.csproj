@@ -7,12 +7,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>MirrorMan</AssemblyName>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <ApplicationIcon>MirrorMan.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="kakao-keyboard.sh" LogicalName="MirrorMan.KakaoKeyboardScript" />
     <InternalsVisibleTo Include="MirrorMan.Windows.Tests" />
     <Resource Include="../docs/brand/mirrorman-web.png" Link="Brand.png" />
+    <Resource Include="../App/GuideImages/galaxy-developer.png" Link="GuideImages/galaxy-developer.png" />
+    <Resource Include="../App/GuideImages/galaxy-wireless.png" Link="GuideImages/galaxy-wireless.png" />
     <PackageReference Include="QRCoder" Version="1.7.0" />
   </ItemGroup>
 </Project>

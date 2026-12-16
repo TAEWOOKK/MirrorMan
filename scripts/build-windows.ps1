@@ -65,6 +65,7 @@ try {
     Copy-Item $engine $engineDir
     Copy-Item (Join-Path $root 'Engine\LICENSE-scrcpy') $engineDir
     Copy-Item (Join-Path $root 'Windows\README.md') $bundle
+    Copy-Item (Join-Path $root 'Windows\FEATURE-PARITY.md') $bundle
     $licenses = Join-Path $bundle 'Licenses'
     New-Item -ItemType Directory $licenses | Out-Null
     $dotnetRoot = Split-Path -Parent (Get-Command $Dotnet).Path

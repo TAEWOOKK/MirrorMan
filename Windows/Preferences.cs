@@ -11,6 +11,12 @@ internal record Preferences
     public bool AlwaysOnTop { get; init; }
     public bool KeepPhoneScreen { get; init; }
     public int WakeKey { get; init; }
+    public bool AutoPatternGuide { get; init; } = true;
+    public double? PatternCenter { get; init; }
+    public double? PatternGap { get; init; }
+    public bool HasSeenSetupGuide { get; init; }
+    public string? LastPromptedRelease { get; init; }
+    public string? DeviceSerial { get; init; }
     public bool ShowPatternTrace { get; init; } = true;
     public int VideoQuality { get; init; }
     public bool Audio { get; init; } = true;

@@ -13,6 +13,11 @@ public partial class MainWindow : Window
     private bool refreshing;
     private bool initialised;
     private string? selectedId;
+    private string? selectedSerial;
+    private bool hasSeenSetupGuide;
+    private bool syncingCalibration;
+    private double? patternCenter;
+    private double? patternGap;
     private IReadOnlyList<AndroidDevice> lastDevices = [];
 
     public MainWindow()
@@ -39,21 +44,32 @@ public partial class MainWindow : Window
         KakaoAway.IsChecked = saved.KakaoAway;
         InstagramEnter.IsChecked = saved.InstagramEnter;
         selectedId = saved.Device;
+        selectedSerial = saved.DeviceSerial;
+        hasSeenSetupGuide = saved.HasSeenSetupGuide;
+        shownUpdate = Version.TryParse(saved.LastPromptedRelease, out var seen) ? seen : null;
+        AutoPatternGuide.IsChecked = saved.AutoPatternGuide;
+        patternCenter = saved.PatternCenter;
+        patternGap = saved.PatternGap;
+        SetCalibrationSliders();
         initialised = true;
         Loaded += OnLoaded;
         Closing += (_, _) =>
         {
             lifetime.Cancel();
             mirror?.Dispose();
-            try { CurrentSettings().Save(); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            SaveSettings();
         };
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
+        if (!hasSeenSetupGuide)
+        {
+            hasSeenSetupGuide = true;
+            SaveSettings();
+            ShowHelp();
+        }
         await Execute(async () =>
         {
             StatusText.Text = "Android 연결 도구를 준비하는 중…";
@@ -89,8 +105,18 @@ public partial class MainWindow : Window
         Hangul = Hangul.IsChecked == true, StableTyping = StableTyping.IsChecked == true,
         EscapeBack = EscapeBack.IsChecked == true, KakaoEnter = KakaoEnter.IsChecked == true,
         KakaoKeyboard = KakaoKeyboard.IsChecked == true, KakaoFileShare = KakaoFileShare.IsChecked == true,
-        KakaoAway = KakaoAway.IsChecked == true, InstagramEnter = InstagramEnter.IsChecked == true, Device = selectedId
+        KakaoAway = KakaoAway.IsChecked == true, InstagramEnter = InstagramEnter.IsChecked == true, Device = selectedId,
+        DeviceSerial = selectedSerial, LastPromptedRelease = shownUpdate?.ToString(),
+        HasSeenSetupGuide = hasSeenSetupGuide, AutoPatternGuide = AutoPatternGuide.IsChecked == true,
+        PatternCenter = patternCenter, PatternGap = patternGap
     };
+
+    private void SaveSettings()
+    {
+        try { CurrentSettings().Save(); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
 
     private async Task Execute(Func<Task> action)
     {
@@ -120,8 +146,7 @@ public partial class MainWindow : Window
             if (!ReferenceEquals(available, lastDevices))
             {
                 var preferred = selectedId;
-                var physical = (Devices.SelectedItem as AndroidDevice)?.Serial ??
-                    lastDevices.FirstOrDefault(d => d.Id == preferred)?.Serial;
+                var physical = (Devices.SelectedItem as AndroidDevice)?.Serial ?? selectedSerial;
                 lastDevices = available;
                 Devices.ItemsSource = available;
                 Devices.SelectedItem = available.FirstOrDefault(d => d.Id == preferred || (physical != null && d.Serial == physical))
@@ -149,13 +174,19 @@ public partial class MainWindow : Window
         StopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         PowerButton.Visibility = running && bridge.Patched ? Visibility.Visible : Visibility.Collapsed;
         GuideButton.Visibility = PowerButton.Visibility;
-        PowerButton.Content = mirror?.ScreenOff == true ? "폰 화면 켜기" : "폰 화면 끄기";
+        PowerButton.Content = mirror?.CanWakePhone == true ? "폰 화면 켜기" : "폰 화면 끄기";
+        PatternButton.Content = mirror?.GuideVisible == true ? "패턴 가이드 닫기" : "패턴 가이드 표시";
+        if (!running) UnlockHelp.Visibility = Visibility.Collapsed;
     }
 
     private void Selection_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!initialised) return;
-        if (Devices.SelectedItem is AndroidDevice phone) selectedId = phone.Id;
+        if (Devices.SelectedItem is AndroidDevice phone)
+        {
+            selectedId = phone.Id;
+            selectedSerial = phone.Serial;
+        }
         ConnectionTitle.Text = (Devices.SelectedItem as AndroidDevice)?.Name ?? "휴대전화 연결";
         UpdateButtons();
     }
@@ -188,6 +219,7 @@ public partial class MainWindow : Window
             {
                 if (mirror != session) return;
                 StatusText.Text = note;
+                SetCalibrationSliders();
                 UpdateButtons();
             });
             session.Ended += () => Dispatcher.InvokeAsync(() =>
@@ -221,7 +253,40 @@ public partial class MainWindow : Window
     }
 
     private async void Power_Click(object sender, RoutedEventArgs e) { if (mirror != null) await mirror.SetPower(); }
-    private async void Guide_Click(object sender, RoutedEventArgs e) { if (mirror != null) await mirror.TogglePattern(); }
+    private void Guide_Click(object sender, RoutedEventArgs e) =>
+        UnlockHelp.Visibility = UnlockHelp.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+
+    private async void Pattern_Click(object sender, RoutedEventArgs e)
+    {
+        if (mirror == null) return;
+        await mirror.TogglePattern();
+        SetCalibrationSliders();
+        UpdateButtons();
+    }
+
+    private void SetCalibrationSliders()
+    {
+        syncingCalibration = true;
+        var grid = mirror?.GuideGrid ?? PatternGrid.Fallback;
+        PatternCenter.Value = patternCenter ?? grid.Y;
+        PatternGap.Value = patternGap ?? grid.StepX;
+        syncingCalibration = false;
+    }
+
+    private void Calibration_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!initialised || syncingCalibration) return;
+        if (sender == PatternCenter) patternCenter = e.NewValue;
+        else if (sender == PatternGap) patternGap = e.NewValue;
+        AppOptions_Changed(sender, e);
+    }
+
+    private void PatternReset_Click(object sender, RoutedEventArgs e)
+    {
+        patternCenter = patternGap = null;
+        SetCalibrationSliders();
+        AppOptions_Changed(sender, e);
+    }
 
     private void Opacity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
@@ -289,6 +354,7 @@ public partial class MainWindow : Window
         var version = pendingUpdate;
         pendingUpdate = null;
         shownUpdate = version;
+        SaveSettings();
         if (MessageBox.Show(this, $"Windows용 MirrorMan {version}을 다운로드할까요?",
                 "MirrorMan 업데이트", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No) == MessageBoxResult.Yes)
         {
@@ -296,16 +362,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private void Help_Click(object sender, RoutedEventArgs e)
+    private void Help_Click(object sender, RoutedEventArgs e) => ShowHelp();
+
+    private void ShowHelp()
     {
-        MessageBox.Show(this, """
-            USB
-            폰의 개발자 옵션에서 USB 디버깅을 켜고 데이터 케이블로 연결하세요. 폰의 디버깅 허용 요청을 승인하세요.
-
-            Wi-Fi
-            폰과 PC를 같은 Wi-Fi에 연결하세요. Galaxy에서는 개발자 옵션에서 USB 디버깅과 무선 디버깅을 모두 켜세요. 기기 추가에서 QR 또는 6자리 코드로 페어링합니다.
-
-            연결된 휴대전화가 목록에 나타나면 미러링 시작을 누르세요.
-            """, "처음 사용 도움말", MessageBoxButton.OK, MessageBoxImage.Information);
+        var help = new SetupHelp { Owner = this };
+        help.ShowDialog();
     }
 }

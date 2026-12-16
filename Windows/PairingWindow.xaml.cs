@@ -39,6 +39,8 @@ public partial class PairingWindow : Window
         else Status.Text = "";
     }
 
+    private void NewQr_Click(object sender, RoutedEventArgs e) => ShowMode();
+
     private async Task WaitForQr(CancellationToken token)
     {
         var name = "studio-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(5)).ToLowerInvariant();
@@ -70,7 +72,7 @@ public partial class PairingWindow : Window
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (OperationCanceledException) { Status.Text = "QR이 만료됐어요. 다른 탭으로 갔다가 QR 코드 탭을 다시 열어주세요."; }
+        catch (OperationCanceledException) { Status.Text = "QR이 만료됐어요. ‘새 QR 코드’를 눌러 다시 시도하세요."; }
         catch (Exception error) { Status.Text = error.Message; }
     }
 

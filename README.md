@@ -4,7 +4,7 @@
 
 Galaxy를 비롯한 Android 폰을 컴퓨터에 띄우고, 쓰던 키보드와 마우스로 바로 조작하세요.
 
-[**Mac용 DMG 다운로드**](https://github.com/TAEWOOKK/MirrorMan/releases/latest/download/MirrorMan.dmg) · [**Windows용 ZIP 다운로드**](https://github.com/TAEWOOKK/MirrorMan/releases/download/windows-v0.1.0/MirrorMan-Windows-x64.zip) · [다운로드 페이지](https://taewookk.github.io/MirrorMan/) · [Mac 가이드](docs/guide.md) · [Windows 가이드](Windows/README.md)
+[**Mac용 DMG 다운로드**](https://github.com/TAEWOOKK/MirrorMan/releases/latest/download/MirrorMan.dmg) · [**Windows용 ZIP 다운로드**](https://github.com/TAEWOOKK/MirrorMan/releases/download/windows-v0.1.1/MirrorMan-Windows-x64.zip) · [다운로드 페이지](https://taewookk.github.io/MirrorMan/) · [Mac 가이드](docs/guide.md) · [Windows 가이드](Windows/README.md)
 
 ![MirrorMan 연결 화면과 Galaxy Z Flip7의 실제 디스플레이 설정 화면](docs/images/mirrorman-demo.png)
 

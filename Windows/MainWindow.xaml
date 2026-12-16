@@ -28,6 +28,17 @@
               <Button x:Name="PowerButton" Click="Power_Click" Content="폰 화면 켜기" Visibility="Collapsed"/>
               <Button x:Name="GuideButton" Click="Guide_Click" Content="잠금 입력 도움" Visibility="Collapsed"/>
             </WrapPanel>
+            <StackPanel x:Name="UnlockHelp" Visibility="Collapsed" Margin="0,18,0,0">
+              <TextBlock Text="잠금 입력 도움" Style="{StaticResource Heading}"/>
+              <CheckBox x:Name="AutoPatternGuide" Content="패턴 입력 화면에서 자동으로 표시" Click="AppOptions_Changed"/>
+              <Button x:Name="PatternButton" Click="Pattern_Click" Content="패턴 가이드 표시" HorizontalAlignment="Left"/>
+              <TextBlock Text="점 위치 (위·아래)" Margin="0,12,0,0"/>
+              <Slider x:Name="PatternCenter" Minimum=".10" Maximum=".90" TickFrequency=".01" ValueChanged="Calibration_Changed" AutomationProperties.Name="점 위치 (위·아래)"/>
+              <TextBlock Text="점 간격" Margin="0,12,0,0"/>
+              <Slider x:Name="PatternGap" Minimum=".05" Maximum=".40" TickFrequency=".01" ValueChanged="Calibration_Changed" AutomationProperties.Name="점 간격"/>
+              <Button Click="PatternReset_Click" Content="폰 화면에 맞추기" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+              <TextBlock Text="가이드가 표시되면 미러링 창에서 마우스를 누른 채 그리세요. 보호된 인증 화면은 필요할 때 폰에서 직접 입력하세요." Style="{StaticResource Hint}"/>
+            </StackPanel>
           </StackPanel>
         </ScrollViewer>
       </TabItem>

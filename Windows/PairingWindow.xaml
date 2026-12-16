@@ -11,6 +11,7 @@
             <Image x:Name="QrImage" Width="172" Height="172" RenderOptions.BitmapScalingMode="NearestNeighbor"
                    AutomationProperties.Name="Android Wi-Fi 페어링 QR 코드"/>
           </Border>
+          <Button Content="새 QR 코드" Click="NewQr_Click" HorizontalAlignment="Center"/>
         </StackPanel>
       </TabItem>
       <TabItem Header="6자리 코드">

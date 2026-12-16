@@ -28,13 +28,29 @@ internal static class Program
         Require(wifi.Contains("--max-fps=60") && wifi.Contains("--mouse-bind=+hbf:++++"));
         Require(MirrorSession.Arguments(devices[1], new() { VideoQuality = 3 }, patched: true).Contains("--max-fps=30"));
         Require(AndroidShell.Quote("a'b") == "'a'\\''b'");
+        var grid = PatternGrid.Parse("0 0 1080 2520\n200 1500 800 2100");
+        Require(grid.HasValue && grid.Value.Adjusted(.66, .25).Y == .66 &&
+            Math.Abs(grid.Value.Adjusted(.66, .25).StepY / grid.Value.Adjusted(.66, .25).StepX - 1080.0 / 2520) < .0001);
+        Require(PatternGrid.Parse("0 0 1080 2520\n200 1500 800 3000") == null);
+        const string dm = """
+            <hierarchy>
+              <node package="com.instagram.android" class="android.widget.EditText" resource-id="com.instagram.android:id/row_thread_composer_edittext" enabled="true" focused="true" bounds="[0,850][420,950]"/>
+              <node package="com.instagram.android" enabled="true" clickable="true" text="메시지 보내기" bounds="[440,870][540,930]"/>
+              <node package="com.instagram.android" enabled="true" clickable="true" text="Send" bounds="[440,100][540,160]"/>
+            </hierarchy>
+            """;
+        Require(InstagramComposer.SendPoint(dm) == (490, 900));
+        Require(InstagramComposer.SendPoint(dm.Replace("row_thread_composer_edittext", "search_edittext")) == null);
+        Require(InstagramComposer.SendPoint(dm.Replace("[440,100][540,160]", "[445,870][545,930]")) == null);
         if (args.Length == 1) VerifyEmulator(args[0]).GetAwaiter().GetResult();
         var app = new App();
         app.InitializeComponent();
         // StartupUri is bypassed in this test so the real XAML is created explicitly.
         var window = new MainWindow();
         Require(window.Title == "MirrorMan" && window.CurrentSettings().Width is >= 200 and <= 600);
-        Console.WriteLine("Passed WPF initialization, transport parsing, pairing service filtering, and engine profiles.");
+        Require(new SetupHelp().Title == "처음 사용 도움말");
+        _ = new PairingWindow(new AndroidBridge());
+        Console.WriteLine("Passed WPF main, setup and pairing windows, transport parsing, engine profiles, pattern calibration, and Instagram target fixtures.");
         return 0;
     }
 
@@ -79,6 +95,16 @@ internal static class Program
             if (!engine.HasExited) engine.Kill();
             File.Delete(path);
         }
+
+        var testFile = Path.Combine(Path.GetTempPath(), "MirrorMan-" + Guid.NewGuid().ToString("N") + ".txt");
+        try
+        {
+            await File.WriteAllTextAsync(testFile, "MirrorMan test payload", timeout.Token);
+            var file = await AndroidFileDrop.Copy(bridge, endpoint, testFile, timeout.Token);
+            await AndroidFileDrop.Shell(bridge, endpoint, timeout.Token, "content", "delete", "--uri", file.Uri);
+            Console.WriteLine("Windows file copied to Android Downloads with its byte count verified.");
+        }
+        finally { File.Delete(testFile); }
     }
 
     private static void Require(bool condition)
