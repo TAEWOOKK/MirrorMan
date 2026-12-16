@@ -4,10 +4,13 @@ import SwiftUI
 @main
 struct MirrorManApp: App {
     @StateObject private var mirror = MirrorSession()
+    @StateObject private var updates = MirrorManUpdates()
 
     var body: some Scene {
         Window("MirrorMan", id: "main") {
             Dashboard(mirror: mirror)
+                .alert(item: $updates.notice, content: updateAlert)
+                .task { await checkForUpdates() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     mirror.stop()
                 }
@@ -18,6 +21,46 @@ struct MirrorManApp: App {
                 }
         }
         .defaultSize(width: 760, height: 620)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("업데이트 확인…") {
+                    Task { updates.notice = await updates.check(manual: true) }
+                }
+                .disabled(updates.checking || updates.notice != nil)
+            }
+        }
+    }
+
+    private func checkForUpdates() async {
+        while !Task.isCancelled {
+            _ = await updates.check()
+            while !Task.isCancelled, updates.pending != nil {
+                if NSApp.isActive, let window = NSApp.keyWindow,
+                   window.attachedSheet == nil, !mirror.running, !mirror.busy, updates.notice == nil {
+                    updates.notice = updates.takePendingNotice()
+                } else {
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
+            try? await Task.sleep(for: .seconds(6 * 60 * 60))
+        }
+    }
+
+    private func updateAlert(_ notice: MirrorManUpdates.Notice) -> Alert {
+        switch notice {
+        case .available(let release):
+            return Alert(
+                title: Text("MirrorMan \(release.tagName) 업데이트"),
+                message: Text("새 DMG를 받아 응용 프로그램 폴더의 MirrorMan을 교체하세요."),
+                primaryButton: .default(Text("DMG 다운로드")) { NSWorkspace.shared.open(release.downloadURL) },
+                secondaryButton: .cancel(Text("나중에"))
+            )
+        case .upToDate:
+            return Alert(title: Text("최신 버전을 사용 중이에요"))
+        case .unavailable:
+            return Alert(title: Text("업데이트를 확인할 수 없어요"),
+                         message: Text("인터넷 연결을 확인한 뒤 다시 시도하세요."))
+        }
     }
 }
 
