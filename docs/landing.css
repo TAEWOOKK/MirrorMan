@@ -67,7 +67,7 @@ h1 span { color: #bdbab2; }
   position: relative;
   isolation: isolate;
   margin: clamp(35px, 5vw, 58px) auto 0;
-  padding: clamp(11px, 3.8vw, 42px) clamp(11px, 6vw, 69px) 0;
+  padding: clamp(11px, 3.8vw, 42px) clamp(11px, 6vw, 69px);
   border: 1px solid #524c43;
   border-radius: 20px;
   background:
@@ -77,8 +77,6 @@ h1 span { color: #bdbab2; }
 }
 .showcase-screen { overflow: hidden; border-radius: 12px; border: 1px solid #c8c2b442; box-shadow: 0 18px 56px #000a; }
 .showcase img, .feature img { display: block; width: 100%; height: auto; }
-figcaption { font-size: .81rem; color: #cac5bb; padding: 15px 0; }
-figcaption span { margin-inline: 5px; color: #ada494; }
 .section { margin-top: clamp(72px, 10vw, 132px); }
 .section-title { margin-bottom: 30px; }
 h2 { font-size: clamp(2rem, 5vw, 3.8rem); letter-spacing: -.065em; line-height: 1.15; }
