@@ -155,8 +155,9 @@ nav a[aria-current="page"] { color: var(--paper); text-decoration: underline; te
 .release-list h2 { margin-top: 8px; font-size: clamp(1.22rem, 3vw, 1.6rem); letter-spacing: -.035em; }
 .release-list p { margin: 8px 0 0; }
 
+.downloads { position: relative; z-index: 1; }
 .recommended-download:empty { display: none; }
-.download-options { margin-inline: auto; width: fit-content; max-width: 100%; }
+.download-options { position: relative; margin-inline: auto; width: fit-content; max-width: 100%; }
 .download-options, .download-options:last-of-type { border: 0; }
 .download-options summary {
   display: inline-flex;
@@ -180,7 +181,37 @@ nav a[aria-current="page"] { color: var(--paper); text-decoration: underline; te
   transform: translateY(-2px) rotate(45deg);
 }
 .download-options[open] summary::after { transform: translateY(2px) rotate(225deg); }
-.download-choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 22px; padding: 6px 0 4px; }
-.download-choices .download { background: transparent; color: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
+.download-choices {
+  position: absolute;
+  inset-block-start: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(310px, calc(100vw - 32px));
+  max-height: min(50vh, 260px);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #1c1b19;
+  box-shadow: 0 12px 26px #0008;
+  text-align: start;
+}
+.download-choices .download-choice + .download-choice { border-top: 1px solid var(--line); }
+.download-choices .download {
+  display: flex;
+  min-height: 44px;
+  padding: 8px 11px;
+  background: transparent;
+  color: var(--paper);
+  font-size: .94rem;
+}
 .download-choices .download:hover { background: #32302c; }
+.download-choices .download:focus-visible { outline-offset: -2px; }
+.download-choices .note {
+  margin: 0;
+  padding: 0 11px 9px 40px;
+  font-size: .78rem;
+  text-wrap: wrap;
+  word-break: keep-all;
+}
 .setup .text-link + .text-link { margin-inline-start: 14px; }
