@@ -61,7 +61,7 @@ h1 span { color: #bdbab2; }
   font-weight: 740;
 }
 .download:hover { background: #e1d7c6; }
-.download-icon { font-size: 1.2rem; line-height: 1; }
+.download-icon { flex: none; }
 .note { margin: 11px 0 0; font-size: .82rem; }
 .showcase {
   position: relative;
@@ -155,15 +155,33 @@ nav a[aria-current="page"] { color: var(--paper); text-decoration: underline; te
 .release-list h2 { margin-top: 8px; font-size: clamp(1.22rem, 3vw, 1.6rem); letter-spacing: -.035em; }
 .release-list p { margin: 8px 0 0; }
 
-.downloads { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.recommended-download:empty { display: none; }
 .download .file-type { font-size: .75em; opacity: .76; }
-.platform-notes { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 15px; }
-html[data-desktop="Windows"] .download[data-platform="macOS"],
-html[data-desktop="macOS"] .download[data-platform="Windows"] {
-  background: transparent;
-  color: var(--paper);
-  box-shadow: inset 0 0 0 1px var(--line);
+.download-options { margin-inline: auto; width: fit-content; max-width: 100%; }
+.download-options, .download-options:last-of-type { border: 0; }
+.download-options summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: .88rem;
+  color: var(--muted);
+  list-style: none;
 }
-html[data-desktop="Windows"] .download[data-platform="macOS"]:hover,
-html[data-desktop="macOS"] .download[data-platform="Windows"]:hover { background: #32302c; }
+.download-options summary::-webkit-details-marker { display: none; }
+.download-options summary:hover { color: var(--paper); }
+.download-options summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.download-options[open] summary::after { transform: translateY(2px) rotate(225deg); }
+.download-choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 22px; padding: 6px 0 4px; }
+.download-choices .download { background: transparent; color: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
+.download-choices .download:hover { background: #32302c; }
 .setup .text-link + .text-link { margin-inline-start: 14px; }

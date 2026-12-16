@@ -1,12 +1,14 @@
 const platform = navigator.userAgentData?.platform || navigator.userAgent;
-const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+const isTabletMode = /Mac/i.test(platform) && navigator.maxTouchPoints > 1;
+const isMobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || isTabletMode;
 const desktop = isMobile ? null : /Windows/i.test(platform) ? 'Windows' : /Mac/i.test(platform) ? 'macOS' : null;
 
-if (desktop) {
-  document.documentElement.dataset.desktop = desktop;
-  for (const group of document.querySelectorAll('.downloads, .platform-notes')) {
-    const match = group.querySelector('[data-platform="' + desktop + '"]');
-    if (match) group.prepend(match);
+const downloads = document.querySelector('.downloads');
+if (desktop && downloads) {
+  const recommended = downloads.querySelector(`[data-platform="${desktop}"]`);
+  if (recommended) {
+    downloads.querySelector('.recommended-download').append(recommended);
+    downloads.querySelector('summary').textContent = '다른 버전';
   }
 }
 
