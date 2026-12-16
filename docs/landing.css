@@ -156,7 +156,6 @@ nav a[aria-current="page"] { color: var(--paper); text-decoration: underline; te
 .release-list p { margin: 8px 0 0; }
 
 .recommended-download:empty { display: none; }
-.download .file-type { font-size: .75em; opacity: .76; }
 .download-options { margin-inline: auto; width: fit-content; max-width: 100%; }
 .download-options, .download-options:last-of-type { border: 0; }
 .download-options summary {
