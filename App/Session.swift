@@ -80,6 +80,17 @@ enum AppProfile: String, CaseIterable {
 }
 
 enum Bridge {
+    static var processEnvironment: [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        #if !MIRRORMAN_TEST_ADB
+        // A different ADB server can miss the USB device or use a different pairing store.
+        environment.removeValue(forKey: "ADB_SERVER_SOCKET")
+        environment.removeValue(forKey: "ANDROID_ADB_SERVER_ADDRESS")
+        environment.removeValue(forKey: "ANDROID_ADB_SERVER_PORT")
+        #endif
+        return environment
+    }
+
     static var adb: URL? {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return [PlatformTools.adb.path, home.appendingPathComponent(".local/share/flip-mirror/adb").path,
@@ -96,6 +107,7 @@ enum Bridge {
             let stdin = Pipe()
             process.executableURL = url
             process.arguments = args
+            process.environment = processEnvironment
             process.standardOutput = output
             process.standardError = output
             process.standardInput = stdin
@@ -529,7 +541,7 @@ final class MirrorSession: ObservableObject {
         child.arguments = args
         child.standardOutput = pipe
         child.standardError = pipe
-        var env = ProcessInfo.processInfo.environment
+        var env = Bridge.processEnvironment
         env["ADB"] = adb.path
         env["SCRCPY_SERVER_PATH"] = engine.deletingLastPathComponent().appendingPathComponent("scrcpy-server").path
         let opacityFile = FileManager.default.temporaryDirectory
