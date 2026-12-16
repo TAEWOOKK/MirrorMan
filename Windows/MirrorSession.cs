@@ -373,7 +373,10 @@ internal sealed partial class MirrorSession : IDisposable
     private async Task<PatternGrid?> MeasurePattern()
     {
         const string command = """
-            uiautomator dump /dev/tty 2>/dev/null | awk '{
+            file=$(mktemp /data/local/tmp/mirrorman-pattern.XXXXXXXX) || exit 1
+            trap 'rm -f "$file"' 0
+            uiautomator dump "$file" >/dev/null 2>&1 || exit 1
+            awk '{
               gsub(/<node /, "\n<node "); n = split($0, a, "\n")
               for (i=1; i<=n; i++) {
                 if (a[i] !~ /^<node /) continue
@@ -385,7 +388,7 @@ internal sealed partial class MirrorSession : IDisposable
             } function b(node, v) {
               if (!match(node, /bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"/)) return ""
               v=substr(node,RSTART,RLENGTH); gsub(/[^0-9]+/," ",v); return v
-            }'
+            }' "$file"
             """;
         return PatternGrid.Parse(await Shell(command, lifetime.Token));
     }
@@ -407,7 +410,8 @@ internal sealed partial class MirrorSession : IDisposable
     private async Task SendInstagram(string revision)
     {
         if (sendRevision != revision || !options.InstagramEnter) return;
-        var dump = await Shell("uiautomator dump /dev/tty", lifetime.Token, 3);
+        var dump = await bridge.Adb(["-s", device.Id, "exec-out", "uiautomator", "dump", "/dev/tty"],
+            lifetime.Token, seconds: 4);
         if (sendRevision != revision) return;
         if (InstagramComposer.SendPoint(dump) is not { } point ||
             !ForegroundIs(await Foreground(), "com.instagram.android") || sendRevision != revision)

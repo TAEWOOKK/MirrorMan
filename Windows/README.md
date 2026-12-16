@@ -36,4 +36,23 @@ Windows에서 다음 명령으로 연결 화면과 기기 목록, 영상 품질 
 dotnet run --project Windows.Tests
 ```
 
-연결 가능한 테스트용 Android 에뮬레이터의 주소를 뒤에 넘기면 ADB 연결과 영상 프레임 기록도 확인합니다. 앱을 배포할 때는 사이트의 `docs/windows-release.json`과 최신 Windows 다운로드 링크를 갱신하세요.
+테스트용 Android 에뮬레이터에 대한 ADB 주소를 넘기면 Windows 쪽 ADB 연결, 영상 기록과 파일 복사를 검증합니다. 테스트 실행 파일 옆 `Engine` 폴더에는 Windows 빌드에서 생성한 패치 엔진 `scrcpy.exe`가 필요합니다.
+
+```powershell
+$env:MIRRORMAN_TEST_RELEASE_FEED = "1"
+dotnet run --project Windows.Tests -- 127.0.0.1:15577
+```
+
+카톡과 인스타그램 연동은 Android 16의 깨끗한 테스트 에뮬레이터에서 검사합니다. Android SDK 36, Build Tools 36.1.0, JDK가 있는 머신에서 `ANDROID_SDK_ROOT`와 `JAVA_HOME`을 설정한 뒤 테스트 앱을 설치합니다.
+
+```sh
+bash Windows.Tests/Fixtures/install.sh emulator-5554
+```
+
+Windows에서 같은 테스트 에뮬레이터의 ADB 주소와 `--qa-fixtures`를 함께 전달하면 앱별 Enter 설정, 인스타그램 버튼 클릭, 카톡 키패드 설정 복구와 공유 파일 읽기를 추가로 검사합니다. 여기서 주소는 테스트 에뮬레이터에 실제로 연결되는 주소로 바꿔주세요. 같은 에뮬레이터로 연결되는 두 번째 ADB 주소가 있다면 `MIRRORMAN_TEST_ADB_ALIAS`에 지정해 중복 제거도 검사할 수 있습니다.
+
+```powershell
+dotnet run --project Windows.Tests -- 127.0.0.1:15577 --qa-fixtures
+```
+
+앱을 배포할 때는 사이트의 `docs/windows-release.json`과 최신 Windows 다운로드 링크를 갱신하세요.

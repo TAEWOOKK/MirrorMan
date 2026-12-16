@@ -18,7 +18,10 @@ struct PatternGuideLayout {
     static func measure(adb: URL, device: String) async -> Self? {
         // Keep the Android output to the screen and pattern view bounds.
         let command = #"""
-        uiautomator dump /dev/tty 2>/dev/null | awk '
+        file=$(mktemp /data/local/tmp/mirrorman-pattern.XXXXXXXX) || exit 1
+        trap 'rm -f "$file"' 0
+        uiautomator dump "$file" >/dev/null 2>&1 || exit 1
+        awk '
             {
                 gsub(/<node /, "\n<node ")
                 lines = split($0, nodes, "\n")
@@ -38,7 +41,7 @@ struct PatternGuideLayout {
                 value = substr(node, RSTART, RLENGTH)
                 gsub(/[^0-9]+/, " ", value)
                 return value
-            }'
+            }' "$file"
         """#
         let output = await Bridge.run(adb, ["-s", device, "shell", command],
                                       timeout: 4, requireSuccess: true)
