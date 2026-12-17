@@ -121,7 +121,7 @@ struct Dashboard: View {
     @AppStorage("escape") private var escape = true
     @AppStorage("instagramEnter") private var instagramEnter = false
     @AppStorage("kakaoEnter") private var kakaoEnter = false
-    @AppStorage("hideKakaoKeyboard") private var hideKakaoKeyboard = false
+    @AppStorage("hidePhoneKeyboard") private var hidePhoneKeyboard = true
     @AppStorage("kakaoFileDrop") private var kakaoFileDrop = true
     @AppStorage("kakaoAway") private var kakaoAway = false
     private let accent = Color(nsColor: MirrorManBrand.action)
@@ -162,7 +162,7 @@ struct Dashboard: View {
         }
         .task {
             mirror.foregroundProtection = kakaoAway
-            mirror.setKakaoKeyboardHidden(hideKakaoKeyboard)
+            mirror.setPhoneKeyboardHidden(hidePhoneKeyboard)
             mirror.openKakaoOnFileDrop = kakaoFileDrop
             updateAppEnter()
             #if !SIDEFLIP_DOCS
@@ -186,7 +186,7 @@ struct Dashboard: View {
         .onChange(of: patternGap) { _, _ in updateGuide() }
         .onChange(of: opacity) { _, value in mirror.setOpacity(value) }
         .onChange(of: kakaoAway) { _, value in mirror.foregroundProtection = value }
-        .onChange(of: hideKakaoKeyboard) { _, value in mirror.setKakaoKeyboardHidden(value) }
+        .onChange(of: hidePhoneKeyboard) { _, value in mirror.setPhoneKeyboardHidden(value) }
         .onChange(of: kakaoFileDrop) { _, value in mirror.openKakaoOnFileDrop = value }
         .onChange(of: kakaoEnter) { _, _ in updateAppEnter() }
         .onChange(of: instagramEnter) { _, _ in updateAppEnter() }
@@ -710,6 +710,8 @@ struct Dashboard: View {
                 hint("우클릭은 Android에 그대로 전달해요.")
                 Toggle("Command를 Android Control로 전달", isOn: $command)
                 Toggle("F18 한영 키로 언어 전환", isOn: $hangul)
+                Toggle("맥 키보드 사용 중 폰 키보드 숨기기", isOn: $hidePhoneKeyboard)
+                hint("검색창과 채팅창을 포함한 모든 앱에 적용돼요. 설정은 즉시 반영돼요.")
                 Toggle("글자 반복 방지", isOn: $stableTyping)
                 hint("글자와 숫자는 한 번씩 입력해요. 백스페이스와 방향키는 길게 누를 수 있어요.")
                 Toggle("Esc로 Android 뒤로 가기", isOn: $escape)
@@ -739,10 +741,6 @@ struct Dashboard: View {
                     profileOption("Enter로 전송", icon: "return",
                                   detail: "카카오톡에서 Enter를 Shift + Enter로 전달해요.",
                                   enabled: $kakaoEnter)
-                    Divider()
-                    profileOption("폰 키패드 숨기기", icon: "keyboard.chevron.compact.down",
-                                  detail: "카톡에서 맥 키보드로 입력해요. 이미 열린 폰 키패드는 한 번 닫아주세요.",
-                                  enabled: $hideKakaoKeyboard)
                     Divider()
                     profileOption("Finder 파일을 카톡 공유로 열기", icon: "paperclip",
                                   detail: "미러링 창에 파일을 하나 놓고, 카톡에서 채팅방과 전송을 확인하세요. 끄면 폰에 복사만 해요.",

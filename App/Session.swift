@@ -313,8 +313,8 @@ final class MirrorSession: ObservableObject {
     private var device = ""
     private var wasUsingSideflip = false
     private var blurTask: Task<Void, Never>?
-    private var hideKakaoKeyboard = false
-    private var kakaoKeyboard: KakaoKeyboard?
+    private var hidePhoneKeyboard = true
+    private var phoneKeyboard: PhoneKeyboard?
     private var fileDropTask: Task<Void, Never>?
     private var pendingOutput = Data()
     private var lastOutput = ""
@@ -742,7 +742,7 @@ final class MirrorSession: ObservableObject {
             case "SIDEFLIP_READY":
                 ready = true
                 status = "미러링 중"
-                updateKakaoKeyboard()
+                updatePhoneKeyboard()
                 if initialScreenOff && !wakeRequested { setPhoneDisplay(on: false) }
             case "SIDEFLIP_WAKE":
                 wakePhoneDisplay()
@@ -833,21 +833,22 @@ final class MirrorSession: ObservableObject {
         updateEnterEnabledFile()
     }
 
-    func setKakaoKeyboardHidden(_ enabled: Bool) {
-        hideKakaoKeyboard = enabled
-        updateKakaoKeyboard()
+    func setPhoneKeyboardHidden(_ enabled: Bool) {
+        hidePhoneKeyboard = enabled
+        updatePhoneKeyboard()
     }
 
-    private func updateKakaoKeyboard() {
-        guard ready, hideKakaoKeyboard, let adb = Bridge.adb else {
-            kakaoKeyboard = nil
+    private func updatePhoneKeyboard() {
+        guard ready, let adb = Bridge.adb else { return }
+        if let phoneKeyboard {
+            phoneKeyboard.setHidden(hidePhoneKeyboard)
             return
         }
-        guard kakaoKeyboard == nil else { return }
+        guard hidePhoneKeyboard else { return }
         do {
-            kakaoKeyboard = try KakaoKeyboard(adb: adb, device: device)
+            phoneKeyboard = try PhoneKeyboard(adb: adb, device: device, hidden: hidePhoneKeyboard)
         } catch {
-            status = "카톡 키패드 숨기기를 시작하지 못했어요."
+            status = "폰 키보드 숨기기를 시작하지 못했어요."
         }
     }
 
@@ -1125,7 +1126,7 @@ final class MirrorSession: ObservableObject {
 
     private func clearDisplayState() {
         deviceLockState = DeviceLockState()
-        kakaoKeyboard = nil
+        phoneKeyboard = nil
         wakeLockWatcher?.cancel()
         if let wakeLockFile { try? FileManager.default.removeItem(at: wakeLockFile) }
         wakeLockFile = nil
@@ -1151,7 +1152,6 @@ final class MirrorSession: ObservableObject {
     }
 
     func stop() {
-        kakaoKeyboard = nil
         wakeLockWatcher?.cancel()
         fileDropTask?.cancel()
         instagramSendRevision = nil
