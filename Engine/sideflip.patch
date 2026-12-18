@@ -1422,3 +1422,16 @@
  };
  
  bool
+
+--- a/app/src/scrcpy.c
++++ b/app/src/scrcpy.c
+@@ -1014,6 +1014,9 @@ scrcpy(struct scrcpy_options *options) {
+ 
+     ret = event_loop(s, options->window);
+ 
++    puts("SIDEFLIP_ENGINE_EXITING");
++    fflush(stdout);
++
+     // Reject all new runnables, and execute the pending ones now
+     // (they could access memory that will be cleaned up below)
+     sc_main_thread_stop();

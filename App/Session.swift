@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 
 struct AndroidDevice: Identifiable, Equatable, Sendable {
@@ -744,6 +745,11 @@ final class MirrorSession: ObservableObject {
                 status = "미러링 중"
                 updatePhoneKeyboard()
                 if initialScreenOff && !wakeRequested { setPhoneDisplay(on: false) }
+            case "SIDEFLIP_ENGINE_EXITING":
+                if let child = process {
+                    status = "미러링 연결을 정리하고 있어요."
+                    finishUnresponsiveEngine(child)
+                }
             case "SIDEFLIP_WAKE":
                 wakePhoneDisplay()
             case let request where request.hasPrefix("SIDEFLIP_DROP "):
@@ -1151,6 +1157,14 @@ final class MirrorSession: ObservableObject {
         displayOffRequested = false
     }
 
+    private func finishUnresponsiveEngine(_ child: Process) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            guard process === child, child.isRunning else { return }
+            kill(child.processIdentifier, SIGKILL)
+        }
+    }
+
     func stop() {
         wakeLockWatcher?.cancel()
         fileDropTask?.cancel()
@@ -1159,7 +1173,10 @@ final class MirrorSession: ObservableObject {
         automaticGuideWatch?.cancel()
         unlockTask?.cancel()
         blurTask?.cancel()
-        process?.terminate()
+        if let child = process, child.isRunning {
+            child.terminate()
+            finishUnresponsiveEngine(child)
+        }
     }
 
     func open(_ profile: AppProfile) async {
