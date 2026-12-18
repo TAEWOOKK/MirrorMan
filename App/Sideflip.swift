@@ -113,6 +113,7 @@ struct Dashboard: View {
     @AppStorage("screenOff") private var screenOff = true
     @AppStorage("phoneWakeKey") private var wakeKey = PhoneWakeKey.space
     @AppStorage("top") private var top = false
+    @AppStorage("rightClickLongPress") private var rightClickLongPress = true
     @AppStorage("mouseBack") private var mouseBack = true
     @AppStorage("mouseForward") private var mouseForward = true
     @AppStorage("command") private var command = true
@@ -707,7 +708,8 @@ struct Dashboard: View {
                 Toggle("마우스 옆 버튼으로 뒤로 가기", isOn: $mouseBack)
                 Toggle("마우스 옆 버튼으로 앞으로 가기", isOn: $mouseForward)
                 hint("앞으로 가기는 방문 기록과 앞으로 가기를 지원하는 앱에서 동작해요.")
-                hint("우클릭은 Android에 그대로 전달해요.")
+                Toggle("우클릭으로 길게 누르기", isOn: $rightClickLongPress)
+                hint("우클릭하면 해당 위치를 길게 눌러 폰의 메뉴를 열어요.")
                 Toggle("Command를 Android Control로 전달", isOn: $command)
                 Toggle("F18 한영 키로 언어 전환", isOn: $hangul)
                 Toggle("맥 키보드 사용 중 폰 키보드 숨기기", isOn: $hidePhoneKeyboard)
@@ -856,7 +858,7 @@ struct Dashboard: View {
             }
             await mirror.start(width: Int(width), placement: placement, opacity: opacity,
                                screenOff: screenOff, top: top, mouseBack: mouseBack, mouseForward: mouseForward,
-                               command: command, hangul: hangul, stableTyping: stableTyping,
+                               rightClickLongPress: rightClickLongPress, command: command, hangul: hangul, stableTyping: stableTyping,
                                escape: escape,
                                quality: quality, audio: audio, wakeKey: wakeKey)
         }

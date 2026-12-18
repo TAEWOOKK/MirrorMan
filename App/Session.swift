@@ -578,7 +578,7 @@ final class MirrorSession: ObservableObject {
     }
 
     func start(width: Int, placement: String, opacity: Double, screenOff: Bool,
-               top: Bool, mouseBack: Bool, mouseForward: Bool, command: Bool, hangul: Bool,
+               top: Bool, mouseBack: Bool, mouseForward: Bool, rightClickLongPress: Bool, command: Bool, hangul: Bool,
                stableTyping: Bool, escape: Bool,
                quality: VideoQuality, audio: Bool, wakeKey: PhoneWakeKey) async {
         guard !running, !busy, let adb = Bridge.adb, !selected.isEmpty else { return }
@@ -676,6 +676,7 @@ final class MirrorSession: ObservableObject {
         env["SIDEFLIP_POWER_FILE"] = powerFile.path
         env["SIDEFLIP_OPACITY_FILE"] = opacityFile.path
         env["SIDEFLIP_OPACITY"] = String(opacity)
+        env["SIDEFLIP_RIGHT_LONG_PRESS"] = rightClickLongPress ? "1" : nil
         env["SIDEFLIP_COMMAND"] = command ? "1" : nil
         env["SIDEFLIP_HANGUL"] = hangul ? "1" : nil
         env["SIDEFLIP_STABLE_TYPING"] = stableTyping ? "1" : nil

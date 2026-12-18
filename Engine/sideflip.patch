@@ -1435,3 +1435,100 @@
      // Reject all new runnables, and execute the pending ones now
      // (they could access memory that will be cleaned up below)
      sc_main_thread_stop();
+--- a/app/src/events.h
++++ b/app/src/events.h
+@@ -13,6 +13,7 @@
+     SC_EVENT_OPEN_WINDOW,
+     SC_EVENT_SIDEFLIP_OPACITY,
+     SC_EVENT_SIDEFLIP_ENTER_REPLY,
++    SC_EVENT_SIDEFLIP_LONG_PRESS_RELEASE,
+     SC_EVENT_DEVICE_DISCONNECTED,
+     SC_EVENT_SERVER_CONNECTION_FAILED,
+     SC_EVENT_SERVER_CONNECTED,
+--- a/app/src/input_manager.h
++++ b/app/src/input_manager.h
+@@ -31,6 +31,8 @@
+     struct sc_gamepad_processor *gp;
+ 
+     bool camera;
++    bool sideflip_long_press_active;
++    struct sc_touch_event sideflip_long_press;
+ 
+     struct sc_mouse_bindings mouse_bindings;
+     bool legacy_paste;
+--- a/app/src/input_manager.c
++++ b/app/src/input_manager.c
+@@ -30,6 +30,7 @@
+     im->mp = params->mp;
+     im->gp = params->gp;
+     im->camera = params->camera;
++    im->sideflip_long_press_active = false;
+ 
+     im->mouse_bindings = params->mouse_bindings;
+     im->legacy_paste = params->legacy_paste;
+@@ -1050,7 +1051,28 @@
+             return bindings->click5;
+         default:
+             return SC_MOUSE_BINDING_DISABLED;
++    }
++}
++
++static Uint32 SDLCALL
++sideflip_long_press_release(void *userdata, SDL_TimerID timer, Uint32 interval) {
++    (void) userdata;
++    (void) timer;
++    (void) interval;
++    SDL_Event event = {.type = SC_EVENT_SIDEFLIP_LONG_PRESS_RELEASE};
++    SDL_PushEvent(&event);
++    return 0;
++}
++
++static void
++sideflip_release_long_press(struct sc_input_manager *im) {
++    if (!im->sideflip_long_press_active) {
++        return;
+     }
++    im->sideflip_long_press.action = SC_TOUCH_ACTION_UP;
++    im->sideflip_long_press.pressure = 0;
++    im->mp->ops->process_touch(im->mp, &im->sideflip_long_press);
++    im->sideflip_long_press_active = false;
+ }
+ 
+ static void
+@@ -1072,6 +1094,26 @@
+     bool paused = im->screen->paused;
+     bool down = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+ 
++    if (event->button == SDL_BUTTON_RIGHT && getenv("SIDEFLIP_RIGHT_LONG_PRESS")
++            && im->controller && !paused && im->mp && !im->mp->relative_mode
++            && im->mp->ops->process_touch) {
++        if (down && !im->sideflip_long_press_active
++                && sc_screen_content_contains(im->screen, event->x, event->y)) {
++            im->sideflip_long_press = (struct sc_touch_event) {
++                .position = sc_input_manager_get_position(im, event->x, event->y),
++                .action = SC_TOUCH_ACTION_DOWN,
++                .pointer_id = SC_POINTER_ID_GENERIC_FINGER,
++                .pressure = 1,
++            };
++            im->sideflip_long_press_active = true;
++            im->mp->ops->process_touch(im->mp, &im->sideflip_long_press);
++            if (!SDL_AddTimer(650, sideflip_long_press_release, NULL)) {
++                sideflip_release_long_press(im);
++            }
++        }
++        return;
++    }
++
+     enum sc_mouse_button button = sc_mouse_button_from_sdl(event->button);
+     if (button == SC_MOUSE_BUTTON_UNKNOWN) {
+         return;
+@@ -1410,6 +1452,9 @@
+ sc_input_manager_handle_event(struct sc_input_manager *im,
+                               const SDL_Event *event) {
+     switch (event->type) {
++        case SC_EVENT_SIDEFLIP_LONG_PRESS_RELEASE:
++            sideflip_release_long_press(im);
++            break;
+         case SDL_EVENT_TEXT_INPUT:
+             sc_input_manager_process_text_input(im, &event->text);
+             break;
