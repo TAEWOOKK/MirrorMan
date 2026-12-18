@@ -926,7 +926,7 @@
 +                sideflip_replay_enter(im, false);
 +            }
 +            im->sideflip_enter_held = true;
-+            im->sideflip_enter_deadline = SDL_GetTicks() + 550;
++            im->sideflip_enter_deadline = SDL_GetTicks() + 1800;
 +            im->sideflip_send_watch_until = SDL_GetTicks() + 3500;
 +            printf("SIDEFLIP_ENTER %lu\n", ++im->sideflip_enter_revision);
 +            fflush(stdout);

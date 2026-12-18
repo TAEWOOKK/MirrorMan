@@ -147,7 +147,7 @@ enum Bridge {
         dumpsys activity activities | grep -m 1 'topResumedActivity=' ||
         dumpsys activity activities | grep 'mResumedActivity:'
         """
-        return await run(adb, ["-s", device, "shell", command], timeout: 0.4, requireSuccess: true)
+        return await run(adb, ["-s", device, "shell", command], timeout: 1.5, requireSuccess: true)
     }
 
     static func credentialPromptVisible(_ output: String) -> Bool? {
@@ -836,6 +836,7 @@ final class MirrorSession: ObservableObject {
         kakaoEnterEnabled = kakao
         instagramEnterEnabled = instagram
         if !instagram { instagramSendRevision = nil }
+        if !kakao && !instagram { enterPending = nil }
         updateEnterEnabledFile()
     }
 
@@ -884,7 +885,7 @@ final class MirrorSession: ObservableObject {
             let active = await Bridge.foregroundActivity(adb, device: target)
             guard process === child, enterReplyFile == file, enterPending == revision else { return }
             let disposition: Int
-            if instagramSendRevision == revision && AppProfile.instagram.isForeground(in: active) {
+            if instagramEnterEnabled && instagramSendRevision == revision && AppProfile.instagram.isForeground(in: active) {
                 disposition = 2 // Engine consumes Enter and acknowledges before the app taps Send.
             } else if kakaoEnterEnabled && AppProfile.kakaoTalk.isForeground(in: active) {
                 disposition = 1
