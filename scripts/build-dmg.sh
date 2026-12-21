@@ -32,6 +32,7 @@ trap cleanup EXIT
 tar -xzf "$archive" -C "$staging"
 source="$staging/scrcpy-$engine_version"
 patch -d "$source" -p1 < Engine/sideflip.patch
+cp Engine/sideflip-scroll.h "$source/app/src/sideflip-scroll.h"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 recipe="$(shasum -a 256 scripts/build-runtime.sh | cut -c 1-16)"
 runtime="$build/runtime-$(uname -m)-$recipe"
@@ -68,7 +69,7 @@ mkdir -p "$source_package/archives" "$source_package/scripts" "$source_package/E
 cp "$archive" "$runtime_downloads/ffmpeg-9.1.tar.xz" "$runtime_downloads/sdl-3.4.22.tar.gz" \
     "$runtime_downloads/libusb-1.0.30.tar.bz2" "$source_package/archives/"
 cp scripts/build-runtime.sh scripts/build-clipboard-helper.sh "$source_package/scripts/"
-cp Engine/sideflip.patch Engine/LICENSE-scrcpy "$source_package/Engine/"
+cp Engine/sideflip.patch Engine/sideflip-scroll.h Engine/LICENSE-scrcpy "$source_package/Engine/"
 mkdir -p "$source_package/Engine/android"
 cp Engine/android/ClipboardImage.java Engine/android/ClipboardImageFast.java Engine/android/FileTransferFast.java "$source_package/Engine/android/"
 tar -czf "${output%.dmg}-sources.tar.gz" -C "$source_package" .

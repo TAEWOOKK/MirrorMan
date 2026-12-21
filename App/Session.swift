@@ -322,6 +322,9 @@ final class MirrorSession: ObservableObject {
     private var imagePasteWatcher: Task<Void, Never>?
     private var pendingOutput = Data()
     private var lastOutput = ""
+    private var scrollFile: URL?
+    private var scrollSensitivity = 1.0
+    private var scrollMomentum = false
     private var opacityFile: URL?
     private var powerFile: URL?
     private var wakeLockFile: URL?
@@ -680,6 +683,10 @@ final class MirrorSession: ObservableObject {
         env["SIDEFLIP_ENTER_ENABLED_FILE"] = enterEnabledFile.path
         env["SIDEFLIP_GUIDE_FILE"] = guideFile.path
         env["SIDEFLIP_POWER_FILE"] = powerFile.path
+        let scrollFile = opacityFile.appendingPathExtension("scroll")
+        self.scrollFile = scrollFile
+        setScrollSensitivity(scrollSensitivity)
+        env["SIDEFLIP_SCROLL_FILE"] = scrollFile.path
         env["SIDEFLIP_OPACITY_FILE"] = opacityFile.path
         env["SIDEFLIP_OPACITY"] = String(opacity)
         env["SIDEFLIP_RIGHT_LONG_PRESS"] = rightClickLongPress ? "1" : nil
@@ -1039,6 +1046,27 @@ final class MirrorSession: ObservableObject {
         }
     }
 
+    func setScrollSensitivity(_ value: Double) {
+        guard value.isFinite else { return }
+        scrollSensitivity = min(max(value, 0.25), 3.0)
+        updateScrollSettings()
+    }
+
+    func setScrollMomentum(_ enabled: Bool) {
+        scrollMomentum = enabled
+        updateScrollSettings()
+    }
+
+    private func updateScrollSettings() {
+        guard let scrollFile else { return }
+        do {
+            try Data("\(scrollSensitivity) \(scrollMomentum ? 1 : 0)".utf8)
+                .write(to: scrollFile, options: .atomic)
+        } catch {
+            status = "스크롤 설정을 적용하지 못했어요."
+        }
+    }
+
     func setOpacity(_ opacity: Double) {
         guard let opacityFile else { return }
         do {
@@ -1251,6 +1279,8 @@ final class MirrorSession: ObservableObject {
     }
 
     private func clearDisplayState() {
+        if let scrollFile { try? FileManager.default.removeItem(at: scrollFile) }
+        scrollFile = nil
         imagePasteWatcher?.cancel()
         imagePasteWatcher = nil
         if let imagePasteMarker { try? FileManager.default.removeItem(at: imagePasteMarker) }

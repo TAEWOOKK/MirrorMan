@@ -114,6 +114,8 @@ struct Dashboard: View {
     @AppStorage("phoneWakeKey") private var wakeKey = PhoneWakeKey.space
     @AppStorage("top") private var top = false
     @AppStorage("rightClickLongPress") private var rightClickLongPress = true
+    @AppStorage("scrollSensitivity") private var scrollSensitivity = 1.0
+    @AppStorage("scrollMomentum") private var scrollMomentum = false
     @AppStorage("mouseBack") private var mouseBack = true
     @AppStorage("mouseForward") private var mouseForward = true
     @AppStorage("command") private var command = true
@@ -162,6 +164,8 @@ struct Dashboard: View {
             pairingSheet
         }
         .task {
+            mirror.setScrollSensitivity(scrollSensitivity)
+            mirror.setScrollMomentum(scrollMomentum)
             mirror.foregroundProtection = kakaoAway
             mirror.setPhoneKeyboardHidden(hidePhoneKeyboard)
             mirror.openKakaoOnFileDrop = kakaoFileDrop
@@ -186,6 +190,8 @@ struct Dashboard: View {
         .onChange(of: patternCenter) { _, _ in updateGuide() }
         .onChange(of: patternGap) { _, _ in updateGuide() }
         .onChange(of: opacity) { _, value in mirror.setOpacity(value) }
+        .onChange(of: scrollSensitivity) { _, value in mirror.setScrollSensitivity(value) }
+        .onChange(of: scrollMomentum) { _, value in mirror.setScrollMomentum(value) }
         .onChange(of: kakaoAway) { _, value in mirror.foregroundProtection = value }
         .onChange(of: hidePhoneKeyboard) { _, value in mirror.setPhoneKeyboardHidden(value) }
         .onChange(of: kakaoFileDrop) { _, value in mirror.openKakaoOnFileDrop = value }
@@ -705,6 +711,19 @@ struct Dashboard: View {
     private var keys: some View {
         Form {
             Section("미러링 창에서만 적용") {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("스크롤 감도")
+                        Spacer()
+                        Text(scrollSensitivity.formatted(.number.precision(.fractionLength(2))) + "배")
+                            .monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    Slider(value: $scrollSensitivity, in: 0.25...3.0, step: 0.05) { Text("스크롤 감도") }
+                        .labelsHidden()
+                    hint("휠과 트랙패드 이동량을 조절해요. 미러링 중 바로 적용돼요.")
+                }
+                Toggle("마우스 휠 관성 보정", isOn: $scrollMomentum)
+                hint("휠을 멈춘 뒤 짧게 이어 움직여요. 트랙패드나 지도에서 과하게 움직이면 꺼주세요.")
                 Toggle("마우스 옆 버튼으로 뒤로 가기", isOn: $mouseBack)
                 Toggle("마우스 옆 버튼으로 앞으로 가기", isOn: $mouseForward)
                 hint("앞으로 가기는 방문 기록과 앞으로 가기를 지원하는 앱에서 동작해요.")

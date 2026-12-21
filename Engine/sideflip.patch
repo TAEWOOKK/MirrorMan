@@ -1604,3 +1604,348 @@
      if (!im->sideflip_enter_replaying && down_event
              && event->scancode != SDL_SCANCODE_RETURN) {
          sideflip_cancel_send(im);
+--- a/app/src/input_manager.c
++++ b/app/src/input_manager.c
+@@ -1334,10 +1334,22 @@
+     uint32_t buttons = SDL_GetMouseState(&mouse_x, &mouse_y);
+     (void) buttons; // Actual buttons are tracked manually to ignore shortcuts
+ 
++    float sensitivity = 1.f;
++    const char *scroll_file = getenv("SIDEFLIP_SCROLL_FILE");
++    if (scroll_file) {
++        FILE *file = fopen(scroll_file, "r");
++        if (file) {
++            float value;
++            if (fscanf(file, "%f", &value) == 1 && value >= .25f && value <= 3.f) {
++                sensitivity = value;
++            }
++            fclose(file);
++        }
++    }
+     struct sc_mouse_scroll_event evt = {
+         .position = sc_input_manager_get_position(im, mouse_x, mouse_y),
+-        .hscroll = event->x,
+-        .vscroll = event->y,
++        .hscroll = event->x * sensitivity,
++        .vscroll = event->y * sensitivity,
+         .buttons_state = im->mouse_buttons_state,
+     };
+ 
+--- a/app/src/controller.c
++++ b/app/src/controller.c
+@@ -3,6 +3,7 @@
+ #include <assert.h>
+ 
+ #include "util/log.h"
++#include "sideflip-scroll.h"
+ 
+ // Drop droppable events above this limit
+ #define SC_CONTROL_MSG_QUEUE_LIMIT 60
+@@ -102,6 +103,28 @@
+ 
+     sc_mutex_lock(&controller->mutex);
+     size_t size = sc_vecdeque_size(&controller->queue);
++    if (size >= 4 && getenv("SIDEFLIP_SCROLL_FILE") &&
++            msg->type == SC_CONTROL_MSG_TYPE_INJECT_SCROLL_EVENT) {
++        struct sc_control_msg_queue *q = &controller->queue;
++        struct sc_control_msg *last = &q->data[(q->origin + q->size - 1) % q->cap];
++        const struct sc_position *a = &last->inject_scroll_event.position;
++        const struct sc_position *b = &msg->inject_scroll_event.position;
++        float x, y;
++        if (last->type == SC_CONTROL_MSG_TYPE_INJECT_SCROLL_EVENT &&
++                a->point.x == b->point.x && a->point.y == b->point.y &&
++                a->screen_size.width == b->screen_size.width &&
++                a->screen_size.height == b->screen_size.height &&
++                last->inject_scroll_event.buttons == msg->inject_scroll_event.buttons &&
++                sideflip_scroll_merge(last->inject_scroll_event.hscroll,
++                                     last->inject_scroll_event.vscroll,
++                                     msg->inject_scroll_event.hscroll,
++                                     msg->inject_scroll_event.vscroll, &x, &y)) {
++            last->inject_scroll_event.hscroll = x;
++            last->inject_scroll_event.vscroll = y;
++            sc_mutex_unlock(&controller->mutex);
++            return true;
++        }
++    }
+     if (size < SC_CONTROL_MSG_QUEUE_LIMIT) {
+         bool was_empty = sc_vecdeque_is_empty(&controller->queue);
+         sc_vecdeque_push_noresize(&controller->queue, *msg);
+--- a/app/src/control_msg.c
++++ b/app/src/control_msg.c
+@@ -375,6 +375,13 @@
+     // UHID_INPUT messages for this device to be invalid.
+     // Cannot drop UHID_DESTROY messages either, because a further UHID_CREATE
+     // with the same id may fail.
++    // A lost touch down/up/cancel can leave a gesture stuck. Motion samples
++    // may be discarded under pressure, but gesture boundaries must arrive.
++    if (msg->type == SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT &&
++            msg->inject_touch_event.action != AMOTION_EVENT_ACTION_MOVE &&
++            msg->inject_touch_event.action != AMOTION_EVENT_ACTION_HOVER_MOVE) {
++        return false;
++    }
+     // Keyboard reports are snapshots. Dropping the release report can
+     // leave Android repeating a key until the next keyboard event.
+     if (msg->type == SC_CONTROL_MSG_TYPE_SIDEFLIP_UHID_TAP) {
+--- a/app/src/controller.c
++++ b/app/src/controller.c
+@@ -121,6 +121,40 @@
+                                      msg->inject_scroll_event.vscroll, &x, &y)) {
+             last->inject_scroll_event.hscroll = x;
+             last->inject_scroll_event.vscroll = y;
++            sc_mutex_unlock(&controller->mutex);
++            return true;
++        }
++    }
++    // Under significant backpressure, retain the newest point of a straight
++    // drag rather than replaying stale positions. Never cross gesture boundaries,
++    // combine pointers, or remove a turn/reversal.
++    if (size >= 16 && getenv("SIDEFLIP_SCROLL_FILE") &&
++            msg->type == SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT &&
++            msg->inject_touch_event.action == AMOTION_EVENT_ACTION_MOVE) {
++        struct sc_control_msg_queue *q = &controller->queue;
++        struct sc_control_msg *last = &q->data[(q->origin + q->size - 1) % q->cap];
++        struct sc_control_msg *previous = &q->data[(q->origin + q->size - 2) % q->cap];
++        if (last->type == SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT &&
++                previous->type == SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT &&
++                last->inject_touch_event.action == AMOTION_EVENT_ACTION_MOVE &&
++                previous->inject_touch_event.action == AMOTION_EVENT_ACTION_MOVE &&
++                last->inject_touch_event.pointer_id == msg->inject_touch_event.pointer_id &&
++                previous->inject_touch_event.pointer_id == msg->inject_touch_event.pointer_id &&
++                last->inject_touch_event.buttons == msg->inject_touch_event.buttons &&
++                previous->inject_touch_event.buttons == msg->inject_touch_event.buttons &&
++                last->inject_touch_event.action_button == msg->inject_touch_event.action_button &&
++                previous->inject_touch_event.action_button == msg->inject_touch_event.action_button &&
++                last->inject_touch_event.position.screen_size.width == msg->inject_touch_event.position.screen_size.width &&
++                last->inject_touch_event.position.screen_size.height == msg->inject_touch_event.position.screen_size.height &&
++                previous->inject_touch_event.position.screen_size.width == msg->inject_touch_event.position.screen_size.width &&
++                previous->inject_touch_event.position.screen_size.height == msg->inject_touch_event.position.screen_size.height &&
++                sideflip_drag_same_direction(previous->inject_touch_event.position.point.x,
++                                             previous->inject_touch_event.position.point.y,
++                                             last->inject_touch_event.position.point.x,
++                                             last->inject_touch_event.position.point.y,
++                                             msg->inject_touch_event.position.point.x,
++                                             msg->inject_touch_event.position.point.y)) {
++            *last = *msg;
+             sc_mutex_unlock(&controller->mutex);
+             return true;
+         }
+--- a/app/tests/test_control_msg_serialize.c
++++ b/app/tests/test_control_msg_serialize.c
+@@ -539,6 +539,18 @@
+     assert(!memcmp(buf, expected, sizeof(expected)));
+ }
+ 
++static void test_touch_boundaries_are_not_droppable(void) {
++    struct sc_control_msg msg = {.type = SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT};
++    msg.inject_touch_event.action = AMOTION_EVENT_ACTION_DOWN;
++    assert(!sc_control_msg_is_droppable(&msg));
++    msg.inject_touch_event.action = AMOTION_EVENT_ACTION_UP;
++    assert(!sc_control_msg_is_droppable(&msg));
++    msg.inject_touch_event.action = AMOTION_EVENT_ACTION_CANCEL;
++    assert(!sc_control_msg_is_droppable(&msg));
++    msg.inject_touch_event.action = AMOTION_EVENT_ACTION_MOVE;
++    assert(sc_control_msg_is_droppable(&msg));
++}
++
+ static void test_uhid_keyboard_reports_are_not_droppable(void) {
+     struct sc_control_msg msg = {
+         .type = SC_CONTROL_MSG_TYPE_UHID_INPUT,
+@@ -592,6 +604,7 @@
+     test_serialize_uhid_create();
+     test_serialize_uhid_input();
+     test_serialize_keyboard_tap();
++    test_touch_boundaries_are_not_droppable();
+     test_uhid_keyboard_reports_are_not_droppable();
+     test_serialize_uhid_destroy();
+     test_serialize_open_hard_keyboard();
+--- a/app/src/events.h
++++ b/app/src/events.h
+@@ -14,6 +14,7 @@
+     SC_EVENT_SIDEFLIP_OPACITY,
+     SC_EVENT_SIDEFLIP_ENTER_REPLY,
+     SC_EVENT_SIDEFLIP_LONG_PRESS_RELEASE,
++    SC_EVENT_SIDEFLIP_SCROLL_TICK,
+     SC_EVENT_DEVICE_DISCONNECTED,
+     SC_EVENT_SERVER_CONNECTION_FAILED,
+     SC_EVENT_SERVER_CONNECTED,
+--- a/app/src/input_manager.h
++++ b/app/src/input_manager.h
+@@ -7,6 +7,7 @@
+ #include <stdint.h>
+ #include <SDL3/SDL_events.h>
+ #include <SDL3/SDL_keycode.h>
++#include <SDL3/SDL_timer.h>
+ 
+ #include "controller.h"
+ #include "file_pusher.h"
+@@ -32,6 +33,13 @@
+     struct sc_gamepad_processor *gp;
+ 
+     bool camera;
++    SDL_TimerID sideflip_scroll_timer;
++    Uint64 sideflip_scroll_last_input;
++    unsigned sideflip_scroll_step;
++    float sideflip_scroll_tail;
++    float sideflip_scroll_mouse_x;
++    float sideflip_scroll_mouse_y;
++    struct sc_mouse_scroll_event sideflip_scroll_event;
+     bool sideflip_long_press_active;
+     struct sc_touch_event sideflip_long_press;
+ 
+@@ -79,6 +87,9 @@
+                       const struct sc_input_manager_params *params);
+ 
+ void
++sc_input_manager_sideflip_stop_scroll(struct sc_input_manager *im);
++
++void
+ sc_input_manager_sideflip_enter_tick(struct sc_input_manager *im);
+ 
+ void
+--- a/app/src/input_manager.c
++++ b/app/src/input_manager.c
+@@ -12,6 +12,7 @@
+ #include "input_events.h"
+ #include "screen.h"
+ #include "shortcut_mod.h"
++#include "sideflip-scroll.h"
+ #include "util/log.h"
+ #include "util/sdl.h"
+ 
+@@ -30,6 +31,8 @@
+     im->mp = params->mp;
+     im->gp = params->gp;
+     im->camera = params->camera;
++    im->sideflip_scroll_timer = 0;
++    im->sideflip_scroll_tail = 0.f;
+     im->sideflip_long_press_active = false;
+ 
+     im->mouse_bindings = params->mouse_bindings;
+@@ -1316,7 +1319,60 @@
+     }
+ }
+ 
++void
++sc_input_manager_sideflip_stop_scroll(struct sc_input_manager *im) {
++    if (im->sideflip_scroll_timer) {
++        SDL_RemoveTimer(im->sideflip_scroll_timer);
++        im->sideflip_scroll_timer = 0;
++    }
++    im->sideflip_scroll_tail = 0.f;
++}
++
++static Uint32 SDLCALL
++sideflip_scroll_timer_tick(void *userdata, SDL_TimerID timer, Uint32 interval) {
++    (void) userdata;
++    (void) timer;
++    SDL_Event event = {.type = SC_EVENT_SIDEFLIP_SCROLL_TICK};
++    SDL_PushEvent(&event);
++    return interval;
++}
++
+ static void
++sideflip_scroll_tick(struct sc_input_manager *im) {
++    if (!im->sideflip_scroll_timer) return;
++    const char *path = getenv("SIDEFLIP_SCROLL_FILE");
++    float sensitivity = 1.f;
++    int enabled = 0;
++    FILE *file = path ? fopen(path, "r") : NULL;
++    if (file) {
++        (void) fscanf(file, "%f %d", &sensitivity, &enabled);
++        fclose(file);
++    }
++    float x, y;
++    uint32_t buttons = SDL_GetMouseState(&x, &y);
++    float dx = x - im->sideflip_scroll_mouse_x;
++    float dy = y - im->sideflip_scroll_mouse_y;
++    if (!enabled || im->disconnected || im->screen->paused || !im->mp ||
++            !im->mp->ops->process_mouse_scroll || buttons ||
++            SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI) ||
++            dx < -12.f || dx > 12.f || dy < -12.f || dy > 12.f) {
++        sc_input_manager_sideflip_stop_scroll(im);
++        return;
++    }
++    if (SDL_GetTicks() - im->sideflip_scroll_last_input < 48) return;
++    float delta;
++    if (!sideflip_wheel_momentum_next(&im->sideflip_scroll_tail,
++                                      &im->sideflip_scroll_step, &delta)) {
++        sc_input_manager_sideflip_stop_scroll(im);
++        return;
++    }
++    struct sc_mouse_scroll_event evt = im->sideflip_scroll_event;
++    evt.hscroll = 0.f;
++    evt.vscroll = delta;
++    im->mp->ops->process_mouse_scroll(im->mp, &evt);
++}
++
++static void
+ sc_input_manager_process_mouse_wheel(struct sc_input_manager *im,
+                                      const SDL_MouseWheelEvent *event) {
+     if (im->camera || !im->mp || im->screen->paused || im->disconnected) {
+@@ -1335,13 +1391,16 @@
+     (void) buttons; // Actual buttons are tracked manually to ignore shortcuts
+ 
+     float sensitivity = 1.f;
++    int momentum = 0;
+     const char *scroll_file = getenv("SIDEFLIP_SCROLL_FILE");
+     if (scroll_file) {
+         FILE *file = fopen(scroll_file, "r");
+         if (file) {
+             float value;
+-            if (fscanf(file, "%f", &value) == 1 && value >= .25f && value <= 3.f) {
++            if (fscanf(file, "%f %d", &value, &momentum) >= 1 && value >= .25f && value <= 3.f) {
+                 sensitivity = value;
++            } else {
++                momentum = 0;
+             }
+             fclose(file);
+         }
+@@ -1354,6 +1413,23 @@
+     };
+ 
+     im->mp->ops->process_mouse_scroll(im->mp, &evt);
++    // High-resolution trackpads emit fractional deltas and their own momentum.
++    // Only extend discrete wheel notches when explicitly enabled.
++    if (momentum && !buttons && !im->mouse_buttons_state &&
++            !(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
++            sideflip_wheel_is_discrete(event->x, event->y)) {
++        im->sideflip_scroll_event = evt;
++        im->sideflip_scroll_mouse_x = mouse_x;
++        im->sideflip_scroll_mouse_y = mouse_y;
++        im->sideflip_scroll_last_input = SDL_GetTicks();
++        im->sideflip_scroll_tail = CLAMP(evt.vscroll * .3f, -2.f, 2.f);
++        im->sideflip_scroll_step = 0;
++        if (!im->sideflip_scroll_timer) {
++            im->sideflip_scroll_timer = SDL_AddTimer(16, sideflip_scroll_timer_tick, NULL);
++        }
++    } else {
++        sc_input_manager_sideflip_stop_scroll(im);
++    }
+ }
+ 
+ static void
+@@ -1509,7 +1585,14 @@
+ void
+ sc_input_manager_handle_event(struct sc_input_manager *im,
+                               const SDL_Event *event) {
++    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_KEY_DOWN ||
++            event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SC_EVENT_DEVICE_DISCONNECTED) {
++        sc_input_manager_sideflip_stop_scroll(im);
++    }
+     switch (event->type) {
++        case SC_EVENT_SIDEFLIP_SCROLL_TICK:
++            sideflip_scroll_tick(im);
++            break;
+         case SC_EVENT_SIDEFLIP_LONG_PRESS_RELEASE:
+             sideflip_release_long_press(im);
+             break;
+--- a/app/src/screen.c
++++ b/app/src/screen.c
+@@ -1218,6 +1218,7 @@
+ 
+ void
+ sc_screen_destroy(struct sc_screen *screen) {
++    sc_input_manager_sideflip_stop_scroll(&screen->im);
+     if (screen->sideflip_opacity_timer) {
+         SDL_RemoveTimer(screen->sideflip_opacity_timer);
+     }
