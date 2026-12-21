@@ -744,8 +744,8 @@ struct Dashboard: View {
                                   detail: "카카오톡에서 Enter를 Shift + Enter로 전달해요.",
                                   enabled: $kakaoEnter)
                     Divider()
-                    profileOption("Finder 파일을 카톡 공유로 열기", icon: "paperclip",
-                                  detail: "미러링 창에 파일을 하나 놓고, 카톡에서 채팅방과 전송을 확인하세요. 끄면 폰에 복사만 해요.",
+                    profileOption("Finder 파일 첨부 돕기", icon: "paperclip",
+                                  detail: "카톡 채팅방에서는 사진을 바로 첨부해요. 지원하지 않는 파일과 다른 앱은 공유 화면을 열어요. 끄면 폰에 복사만 해요.",
                                   enabled: $kakaoFileDrop)
                     Divider()
                     profileOption("다른 Mac 앱으로 이동하면 카톡 뒤로 보내기", icon: "rectangle.portrait.and.arrow.right",

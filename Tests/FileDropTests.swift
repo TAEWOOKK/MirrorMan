@@ -36,6 +36,22 @@ enum AppProfile: String { case kakaoTalk = "com.kakao.talk" }
         let result = await AndroidFileDrop.copyFast(original, prepared: .init(user: "0", remote: "/data/local/tmp/test.jar"), via: adb, device: "test")
         check(result?.uri == "content://media/external/downloads/123", "external volume URI recognized")
         check((try? Data(contentsOf: copiedFile)) == Data("test contents".utf8), "fast transfer preserves content")
-        print("Folder ZIP and file transfer passed")
+        let argsFile = root.appendingPathComponent("share-args")
+        let shareADB = root.appendingPathComponent("share-adb")
+        let shareScript = "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$MIRRORMAN_TEST_SHARE_ARGS\"\nprintf 'Status: ok\\n'\n"
+        try! shareScript.write(to: shareADB, atomically: true, encoding: .utf8)
+        try! FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shareADB.path)
+        setenv("MIRRORMAN_TEST_SHARE_ARGS", argsFile.path, 1)
+        defer { unsetenv("MIRRORMAN_TEST_SHARE_ARGS") }
+        let item = AndroidFileDrop(uri: "content://media/external/downloads/123", mimeType: "application/pdf")
+        let genericOpened = await item.openShare(via: shareADB, device: "test", targetKakao: false)
+        check(genericOpened, "system share opens")
+        let genericArgs = try! String(contentsOf: argsFile, encoding: .utf8)
+        check(!genericArgs.contains("com.kakao.talk"), "system share is not restricted to KakaoTalk")
+        let kakaoOpened = await item.openShare(via: shareADB, device: "test", targetKakao: true)
+        check(kakaoOpened, "KakaoTalk share opens")
+        let kakaoArgs = try! String(contentsOf: argsFile, encoding: .utf8)
+        check(kakaoArgs.contains("com.kakao.talk"), "KakaoTalk share remains targeted")
+        print("Folder ZIP, file transfer and share routing passed")
     }
 }

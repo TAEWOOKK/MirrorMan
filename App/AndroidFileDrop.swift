@@ -106,13 +106,15 @@ struct AndroidFileDrop {
         }.value
     }
 
-    func openKakaoShare(via adb: URL, device: String) async -> Bool {
+    func openShare(via adb: URL, device: String, targetKakao: Bool) async -> Bool {
         await Task.detached {
-            // Treat text documents as attachments so Kakao doesn't open its text-message handler.
+            // Treat text documents as attachments so apps do not interpret them as message text.
             let type = mimeType.hasPrefix("text/") ? "application/octet-stream" : mimeType
-            let output = Self.shell(adb, device, ["am", "start", "-W", "-a", "android.intent.action.SEND",
-                                                  "-d", uri, "-t", type, "--eu", "android.intent.extra.STREAM", uri,
-                                                  "--grant-read-uri-permission", "-p", AppProfile.kakaoTalk.rawValue])
+            var arguments = ["am", "start", "-W", "-a", "android.intent.action.SEND",
+                             "-d", uri, "-t", type, "--eu", "android.intent.extra.STREAM", uri,
+                             "--grant-read-uri-permission"]
+            if targetKakao { arguments += ["-p", AppProfile.kakaoTalk.rawValue] }
+            let output = Self.shell(adb, device, arguments)
             return output?.split(separator: "\n").contains("Status: ok") == true
         }.value
     }

@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AndroidDevice: Identifiable, Equatable, Sendable {
     let id: String
@@ -900,6 +901,29 @@ final class MirrorSession: ObservableObject {
                 status = "파일을 준비하지 못했어요."
                 return
             }
+            // Pictures can be pasted into the currently focused KakaoTalk conversation without
+            // opening the recipient picker. Confirm the editor actually appeared before reporting success.
+            if share, let helper,
+               UTType(filenameExtension: source.url.pathExtension)?.conforms(to: .image) == true {
+                let active = await Bridge.foregroundActivity(adb, device: target)
+                if AppProfile.kakaoTalk.isForeground(in: active), !active.contains("MediaEditorActivity"),
+                   !Task.isCancelled, process === child,
+                   await ImagePaste.sendFast(source.url, prepared: helper, via: adb, device: target) {
+                    for _ in 0..<12 {
+                        guard !Task.isCancelled, process === child else { return }
+                        let current = await Bridge.foregroundActivity(adb, device: target)
+                        if current.contains("com.kakao.talk/.media.edit.MediaEditorActivity") {
+                            status = "카카오톡에서 사진을 확인하세요."
+                            return
+                        }
+                        guard AppProfile.kakaoTalk.isForeground(in: current) else {
+                            status = "사진을 폰에 복사했어요. 채팅방에서 다시 시도해 주세요."
+                            return
+                        }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                }
+            }
             var copied: AndroidFileDrop?
             if let helper { copied = await AndroidFileDrop.copyFast(source.url, prepared: helper, via: adb, device: target) }
             if copied == nil && !Task.isCancelled && process === child {
@@ -914,10 +938,16 @@ final class MirrorSession: ObservableObject {
                 status = "폰의 다운로드 → MirrorMan에 복사했어요."
                 return
             }
-            let opened = await copied.openKakaoShare(via: adb, device: target)
+            let foreground = await Bridge.foregroundActivity(adb, device: target)
             guard !Task.isCancelled, process === child else { return }
-            status = opened ? "카톡 공유 화면에서 채팅방을 선택하세요."
-                            : "카톡 공유 화면을 열지 못했어요. 다운로드 → MirrorMan에서 파일을 첨부하세요."
+            let targetKakao = AppProfile.kakaoTalk.isForeground(in: foreground)
+            let opened = await copied.openShare(via: adb, device: target, targetKakao: targetKakao)
+            guard !Task.isCancelled, process === child else { return }
+            if opened {
+                status = targetKakao ? "카톡 공유 화면에서 채팅방을 선택하세요." : "휴대전화에서 공유할 앱을 선택하세요."
+            } else {
+                status = "공유 화면을 열지 못했어요. 다운로드 → MirrorMan에서 파일을 첨부하세요."
+            }
         }
     }
 
