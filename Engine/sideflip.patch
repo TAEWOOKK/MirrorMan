@@ -1532,3 +1532,75 @@
          case SDL_EVENT_TEXT_INPUT:
              sc_input_manager_process_text_input(im, &event->text);
              break;
+--- a/app/src/input_manager.h
++++ b/app/src/input_manager.h
+@@ -17,6 +17,7 @@
+ 
+ struct sc_input_manager {
+     SDL_Scancode sideflip_wake_held;
++    bool sideflip_image_paste_held;
+     bool sideflip_enter_held;
+     bool sideflip_enter_replaying;
+     unsigned long sideflip_enter_revision;
+--- a/app/src/input_manager.c
++++ b/app/src/input_manager.c
+@@ -52,6 +52,7 @@
+ 
+     im->disconnected = false;
+     im->sideflip_wake_held = SDL_SCANCODE_UNKNOWN;
++    im->sideflip_image_paste_held = false;
+     im->sideflip_enter_held = false;
+     im->sideflip_enter_replaying = false;
+     im->sideflip_enter_revision = 0;
+@@ -571,6 +572,51 @@
+ 
+     SDL_KeyboardEvent mapped = *event;
+     bool down_event = event->type == SDL_EVENT_KEY_DOWN;
++    if (event->scancode == SDL_SCANCODE_V && im->sideflip_image_paste_held) {
++        if (!down_event) {
++            im->sideflip_image_paste_held = false;
++        }
++        return;
++    }
++    const char *image_marker = getenv("SIDEFLIP_IMAGE_PASTE_READY");
++    if (control && !paused && !disconnected && down_event && !event->repeat
++            && event->scancode == SDL_SCANCODE_V
++            && (event->mod & SDL_KMOD_GUI)
++            && !(event->mod & (SDL_KMOD_ALT | SDL_KMOD_CTRL | SDL_KMOD_SHIFT))
++            && image_marker) {
++        bool image_file = false;
++        size_t uri_size = 0;
++        char *uri = SDL_GetClipboardData("text/uri-list", &uri_size);
++        if (uri && uri_size && !SDL_strncmp(uri, "file://", 7)) {
++            size_t end = 0;
++            while (end < uri_size && uri[end] && uri[end] != '\r' && uri[end] != '\n') ++end;
++            size_t rest = end;
++            while (rest < uri_size && (!uri[rest] || uri[rest] == '\r' || uri[rest] == '\n')) ++rest;
++            if (rest == uri_size) {
++                const char *extensions[] = {".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp", ".tif", ".tiff", ".bmp", ".avif"};
++                for (size_t i = 0; i < sizeof(extensions) / sizeof(extensions[0]); ++i) {
++                    size_t n = SDL_strlen(extensions[i]);
++                    if (end >= n && !SDL_strncasecmp(uri + end - n, extensions[i], n)) {
++                        image_file = true;
++                        break;
++                    }
++                }
++            }
++        }
++        SDL_free(uri);
++        bool image = SDL_HasClipboardData("image/png")
++                  || SDL_HasClipboardData("image/jpeg")
++                  || SDL_HasClipboardData("image/tiff")
++                  || SDL_HasClipboardData("public.png")
++                  || SDL_HasClipboardData("public.tiff")
++                  || image_file;
++        if (image) {
++            im->sideflip_image_paste_held = true;
++            puts("SIDEFLIP_IMAGE_PASTE");
++            fflush(stdout);
++            return;
++        }
++    }
+     if (!im->sideflip_enter_replaying && down_event
+             && event->scancode != SDL_SCANCODE_RETURN) {
+         sideflip_cancel_send(im);

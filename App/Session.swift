@@ -317,6 +317,8 @@ final class MirrorSession: ObservableObject {
     private var hidePhoneKeyboard = true
     private var phoneKeyboard: PhoneKeyboard?
     private var fileDropTask: Task<Void, Never>?
+    private var imagePasteMarker: URL?
+    private var imagePasteWatcher: Task<Void, Never>?
     private var pendingOutput = Data()
     private var lastOutput = ""
     private var opacityFile: URL?
@@ -671,6 +673,9 @@ final class MirrorSession: ObservableObject {
         updateEnterEnabledFile()
         env["SIDEFLIP_ENTER_FILE"] = enterFile.path
         env["SIDEFLIP_FILE_DROP"] = "1"
+        let imageMarker = opacityFile.appendingPathExtension("image-paste")
+        imagePasteMarker = imageMarker
+        env["SIDEFLIP_IMAGE_PASTE_READY"] = imageMarker.path
         env["SIDEFLIP_ENTER_ENABLED_FILE"] = enterEnabledFile.path
         env["SIDEFLIP_GUIDE_FILE"] = guideFile.path
         env["SIDEFLIP_POWER_FILE"] = powerFile.path
@@ -706,6 +711,7 @@ final class MirrorSession: ObservableObject {
                 UserDefaults.standard.set(serial, forKey: "lastMirrorSerial")
             }
             running = true
+            watchImagePaste()
             watchWakeLock()
             status = "미러링 화면을 여는 중…"
             Task {
@@ -751,6 +757,8 @@ final class MirrorSession: ObservableObject {
                     status = "미러링 연결을 정리하고 있어요."
                     finishUnresponsiveEngine(child)
                 }
+            case "SIDEFLIP_IMAGE_PASTE":
+                pasteClipboardImage()
             case "SIDEFLIP_WAKE":
                 wakePhoneDisplay()
             case let request where request.hasPrefix("SIDEFLIP_DROP "):
@@ -799,6 +807,59 @@ final class MirrorSession: ObservableObject {
                   !isSideflipApplication(NSWorkspace.shared.frontmostApplication),
                   AppProfile.kakaoTalk.isForeground(in: active) else { return }
             _ = await Bridge.run(adb, ["-s", target, "shell", "input", "keyevent", "KEYCODE_HOME"])
+        }
+    }
+
+    private func watchImagePaste() {
+        imagePasteWatcher?.cancel()
+        guard let marker = imagePasteMarker, let child = process else { return }
+        imagePasteWatcher = Task {
+            var lastChange = -1
+            while !Task.isCancelled && process === child {
+                let change = NSPasteboard.general.changeCount
+                if change != lastChange {
+                    lastChange = change
+                    if ImagePaste.hasImage() {
+                        try? Data().write(to: marker, options: .atomic)
+                    } else {
+                        try? FileManager.default.removeItem(at: marker)
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+        }
+    }
+
+    private func pasteClipboardImage() {
+        guard ready, let child = process, let adb = Bridge.adb else { return }
+        guard fileDropTask == nil else {
+            status = "이미지를 복사하는 중이에요. 완료 후 다시 시도하세요."
+            return
+        }
+        guard let image = ImagePaste.clipboardImage() else {
+            status = "복사한 이미지를 읽지 못했어요."
+            return
+        }
+        let target = device
+        status = "복사한 이미지를 카카오톡에 붙이는 중…"
+        fileDropTask = Task {
+            defer {
+                if image.temporary { try? FileManager.default.removeItem(at: image.url) }
+                if process === child { fileDropTask = nil }
+            }
+            let active = await Bridge.foregroundActivity(adb, device: target)
+            guard process === child, AppProfile.kakaoTalk.isForeground(in: active) else {
+                status = "카카오톡 채팅방을 열고 다시 붙여넣어 주세요."
+                return
+            }
+            guard let copied = await AndroidFileDrop.copy(image.url, via: adb, device: target),
+                  !Task.isCancelled, process === child else {
+                status = "이미지를 폰에 복사하지 못했어요."
+                return
+            }
+            let sent = await ImagePaste.send(copied, via: adb, device: target)
+            guard process === child, !Task.isCancelled else { return }
+            status = sent ? "카카오톡에서 사진을 확인하세요." : "이미지를 붙이지 못했어요. 채팅방을 확인해 주세요."
         }
     }
 
@@ -1133,6 +1194,10 @@ final class MirrorSession: ObservableObject {
     }
 
     private func clearDisplayState() {
+        imagePasteWatcher?.cancel()
+        imagePasteWatcher = nil
+        if let imagePasteMarker { try? FileManager.default.removeItem(at: imagePasteMarker) }
+        imagePasteMarker = nil
         deviceLockState = DeviceLockState()
         phoneKeyboard = nil
         wakeLockWatcher?.cancel()
