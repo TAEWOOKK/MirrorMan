@@ -70,5 +70,5 @@ cp "$archive" "$runtime_downloads/ffmpeg-9.1.tar.xz" "$runtime_downloads/sdl-3.4
 cp scripts/build-runtime.sh scripts/build-clipboard-helper.sh "$source_package/scripts/"
 cp Engine/sideflip.patch Engine/LICENSE-scrcpy "$source_package/Engine/"
 mkdir -p "$source_package/Engine/android"
-cp Engine/android/ClipboardImage.java "$source_package/Engine/android/"
+cp Engine/android/ClipboardImage.java Engine/android/ClipboardImageFast.java Engine/android/FileTransferFast.java "$source_package/Engine/android/"
 tar -czf "${output%.dmg}-sources.tar.gz" -C "$source_package" .

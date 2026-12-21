@@ -1565,8 +1565,8 @@
 +    const char *image_marker = getenv("SIDEFLIP_IMAGE_PASTE_READY");
 +    if (control && !paused && !disconnected && down_event && !event->repeat
 +            && event->scancode == SDL_SCANCODE_V
-+            && (event->mod & SDL_KMOD_GUI)
-+            && !(event->mod & (SDL_KMOD_ALT | SDL_KMOD_CTRL | SDL_KMOD_SHIFT))
++            && (event->mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL))
++            && !(event->mod & (SDL_KMOD_ALT | SDL_KMOD_SHIFT))
 +            && image_marker) {
 +        bool image_file = false;
 +        size_t uri_size = 0;

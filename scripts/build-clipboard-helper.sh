@@ -12,6 +12,6 @@ fi
 build="$(mktemp -d)"
 trap 'rm -rf "$build"' EXIT
 mkdir -p "$build/classes" "$build/dex"
-javac -source 8 -target 8 -bootclasspath "$platform" -d "$build/classes" Engine/android/ClipboardImage.java
-"$d8" --min-api 26 --output "$build/dex" "$build/classes/ClipboardImage.class"
+javac -source 8 -target 8 -bootclasspath "$platform" -d "$build/classes" Engine/android/ClipboardImage.java Engine/android/ClipboardImageFast.java Engine/android/FileTransferFast.java
+"$d8" --min-api 26 --output "$build/dex" "$build/classes/ClipboardImage.class" "$build/classes/ClipboardImageFast.class" "$build/classes/FileTransferFast.class"
 (cd "$build/dex" && jar cf "$OLDPWD/Engine/android/mirrorman-clipboard.jar" classes.dex)

@@ -22,6 +22,58 @@ struct AndroidFileDrop {
         return URL(fileURLWithPath: path)
     }
 
+    struct PreparedFile {
+        let url: URL
+        let temporaryDirectory: URL?
+    }
+
+    static func prepare(_ source: URL) async -> PreparedFile? {
+        await Task.detached {
+            guard let values = try? source.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey]) else { return nil }
+            if values.isRegularFile == true { return PreparedFile(url: source, temporaryDirectory: nil) }
+            guard values.isDirectory == true else { return nil }
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MirrorMan-drop-\(UUID().uuidString)", isDirectory: true)
+            do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+            catch { return nil }
+            let archive = directory.appendingPathComponent(source.lastPathComponent + ".zip")
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: "/usr/bin/bsdtar")
+            child.arguments = ["--format", "zip", "-cf", archive.path, "-C", source.deletingLastPathComponent().path,
+                               "--", source.lastPathComponent]
+            child.standardOutput = FileHandle.nullDevice
+            child.standardError = FileHandle.nullDevice
+            do {
+                try child.run()
+                child.waitUntilExit()
+                guard child.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
+                return PreparedFile(url: archive, temporaryDirectory: directory)
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                return nil
+            }
+        }.value
+    }
+
+    static func copyFast(_ file: URL, prepared: ImagePaste.Prepared, via adb: URL, device: String) async -> AndroidFileDrop? {
+        await Task.detached {
+            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  values.isRegularFile == true, let size = values.fileSize,
+                  let input = try? FileHandle(forReadingFrom: file) else { return nil }
+            defer { try? input.close() }
+            let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            guard mime.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                (97...122).contains($0) || [43, 45, 46, 47].contains(Int($0)) }) else { return nil }
+            let encoded = Data(file.lastPathComponent.utf8).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            let command = "CLASSPATH=\(prepared.remote) app_process /system/bin FileTransferFast \(mime) \(encoded) \(size) \(prepared.user)"
+            guard let result = shell(adb, device, ["sh", "-c", command], input: input, timeout: 300),
+                  let line = result.split(separator: "\n").first(where: { $0.hasPrefix("MIRRORMAN_URI=") }) else { return nil }
+            let uri = String(line.dropFirst("MIRRORMAN_URI=".count))
+            guard uri.wholeMatch(of: #/content:\/\/media\/external(?:_primary)?\/downloads\/[0-9]+/#) != nil else { return nil }
+            return AndroidFileDrop(uri: uri, mimeType: mime)
+        }.value
+    }
+
     static func copy(_ file: URL, via adb: URL, device: String) async -> AndroidFileDrop? {
         await Task.detached {
             guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),

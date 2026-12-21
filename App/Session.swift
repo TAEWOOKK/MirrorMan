@@ -852,12 +852,24 @@ final class MirrorSession: ObservableObject {
                 status = "카카오톡 채팅방을 열고 다시 붙여넣어 주세요."
                 return
             }
-            guard let copied = await AndroidFileDrop.copy(image.url, via: adb, device: target),
-                  !Task.isCancelled, process === child else {
-                status = "이미지를 폰에 복사하지 못했어요."
+            guard let prepared = await ImagePaste.prepare(via: adb, device: target) else {
+                status = "이미지 붙여넣기를 준비하지 못했어요."
                 return
             }
-            let sent = await ImagePaste.send(copied, via: adb, device: target)
+            defer { ImagePaste.cleanup(prepared, via: adb, device: target) }
+            guard !Task.isCancelled, process === child else { return }
+            var sent = await ImagePaste.sendFast(image.url, prepared: prepared, via: adb, device: target)
+            if !sent, !Task.isCancelled, process === child {
+                let active = await Bridge.foregroundActivity(adb, device: target)
+                guard AppProfile.kakaoTalk.isForeground(in: active),
+                      !active.contains("MediaEditorActivity"),
+                      let copied = await AndroidFileDrop.copy(image.url, via: adb, device: target),
+                      !Task.isCancelled, process === child else {
+                    status = "이미지를 폰에 복사하지 못했어요."
+                    return
+                }
+                sent = await ImagePaste.send(copied, prepared: prepared, via: adb, device: target)
+            }
             guard process === child, !Task.isCancelled else { return }
             status = sent ? "카카오톡에서 사진을 확인하세요." : "이미지를 붙이지 못했어요. 채팅방을 확인해 주세요."
         }
@@ -877,10 +889,25 @@ final class MirrorSession: ObservableObject {
             defer {
                 if process === child { fileDropTask = nil }
             }
-            let copied = await AndroidFileDrop.copy(file, via: adb, device: target)
+            async let fileResult = AndroidFileDrop.prepare(file)
+            async let helperResult = ImagePaste.prepare(via: adb, device: target)
+            let (source, helper) = await (fileResult, helperResult)
+            defer {
+                if let directory = source?.temporaryDirectory { try? FileManager.default.removeItem(at: directory) }
+                if let helper { ImagePaste.cleanup(helper, via: adb, device: target) }
+            }
+            guard let source, !Task.isCancelled, process === child else {
+                status = "파일을 준비하지 못했어요."
+                return
+            }
+            var copied: AndroidFileDrop?
+            if let helper { copied = await AndroidFileDrop.copyFast(source.url, prepared: helper, via: adb, device: target) }
+            if copied == nil && !Task.isCancelled && process === child {
+                copied = await AndroidFileDrop.copy(source.url, via: adb, device: target)
+            }
             guard !Task.isCancelled, process === child else { return }
             guard let copied else {
-                status = "파일을 복사하지 못했어요. 폴더는 압축해서 파일로 놓아주세요."
+                status = "파일을 복사하지 못했어요."
                 return
             }
             guard share else {

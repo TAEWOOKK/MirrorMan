@@ -13,10 +13,16 @@ enum ImagePaste {
                   (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
             return (url, false)
         }
-        guard let image = NSImage(pasteboard: pasteboard),
-              let data = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: data),
-              let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
+        let png: Data
+        if let data = pasteboard.data(forType: .png), !data.isEmpty {
+            png = data
+        } else {
+            guard let image = NSImage(pasteboard: pasteboard),
+                  let data = image.tiffRepresentation,
+                  let bitmap = NSBitmapImageRep(data: data),
+                  let converted = bitmap.representation(using: .png, properties: [:]) else { return nil }
+            png = converted
+        }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("MirrorMan-clipboard-\(UUID().uuidString).png")
         do {
@@ -36,30 +42,74 @@ enum ImagePaste {
         return board.canReadObject(forClasses: [NSImage.self], options: nil)
     }
 
-    static func send(_ image: AndroidFileDrop, via adb: URL, device: String) async -> Bool {
+    struct Prepared {
+        let user: String
+        let remote: String
+    }
+
+    static func prepare(via adb: URL, device: String) async -> Prepared? {
         guard let helper = Bundle.main.url(forResource: "mirrorman-clipboard", withExtension: "jar",
-                                           subdirectory: "Engine") else { return false }
-        let user = await Bridge.run(adb, ["-s", device, "shell", "am", "get-current-user"],
-                                    timeout: 3, requireSuccess: true)
-        guard Int(user) != nil, image.mimeType.hasPrefix("image/") else { return false }
+                                           subdirectory: "Engine") else { return nil }
         let remote = "/data/local/tmp/mirrorman-clipboard-\(UUID().uuidString).jar"
-        let push = await Bridge.run(adb, ["-s", device, "push", helper.path, remote],
-                                    timeout: 10, requireSuccess: true)
-        guard push.contains("pushed") else { return false }
-        defer {
-            Task { _ = await Bridge.run(adb, ["-s", device, "shell", "rm", "-f", remote], timeout: 3) }
+        async let userResult = Bridge.run(adb, ["-s", device, "shell", "am", "get-current-user"],
+                                          timeout: 3, requireSuccess: true)
+        async let pushResult = Bridge.run(adb, ["-s", device, "push", helper.path, remote],
+                                          timeout: 10, requireSuccess: true)
+        let (user, push) = await (userResult, pushResult)
+        guard Int(user) != nil, push.contains("pushed"), !Task.isCancelled else {
+            _ = await Bridge.run(adb, ["-s", device, "shell", "rm", "-f", remote], timeout: 3)
+            return nil
         }
-        let activity = await Bridge.foregroundActivity(adb, device: device)
-        guard !Task.isCancelled, AppProfile.kakaoTalk.isForeground(in: activity) else { return false }
-        let command = "CLASSPATH=\(remote) app_process /system/bin ClipboardImage \(image.uri) \(image.mimeType) \(user)"
-        let result = await Bridge.run(adb, ["-s", device, "shell", command],
-                                      timeout: 8, requireSuccess: true)
-        guard result.contains("clipboard image set") else { return false }
-        let current = await Bridge.foregroundActivity(adb, device: device)
-        guard !Task.isCancelled, AppProfile.kakaoTalk.isForeground(in: current) else { return false }
-        let pasted = await Bridge.run(adb, ["-s", device, "shell",
-                                           "input keyevent KEYCODE_PASTE && echo MIRRORMAN_PASTE_OK"],
-                                      timeout: 3, requireSuccess: true)
-        return pasted.contains("MIRRORMAN_PASTE_OK")
+        return Prepared(user: user, remote: remote)
+    }
+
+    static func cleanup(_ prepared: Prepared, via adb: URL, device: String) {
+        Task { _ = await Bridge.run(adb, ["-s", device, "shell", "rm", "-f", prepared.remote], timeout: 3) }
+    }
+
+    static func sendFast(_ file: URL, prepared: Prepared, via adb: URL, device: String) async -> Bool {
+        guard let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType,
+              mime.hasPrefix("image/"),
+              mime.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                  (97...122).contains($0) || [43, 45, 46, 47].contains(Int($0)) }) else { return false }
+        let ext = file.pathExtension.lowercased()
+        guard !ext.isEmpty, ext.utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) }) else { return false }
+        let name = "MirrorMan-\(UUID().uuidString).\(ext)"
+        let command = """
+        CLASSPATH=\(prepared.remote) app_process /system/bin ClipboardImageFast \(mime) \(name) \(prepared.user) && \
+        (dumpsys activity activities | grep -m 1 'topResumedActivity=' || dumpsys activity activities | grep -m 1 'mResumedActivity:') | grep 'com.kakao.talk/' | grep -qv 'MediaEditorActivity' && \
+        input keyevent KEYCODE_PASTE && echo MIRRORMAN_PASTE_OK
+        """
+        return await Task.detached {
+            guard let input = try? FileHandle(forReadingFrom: file) else { return false }
+            defer { try? input.close() }
+            let child = Process()
+            let output = Pipe()
+            child.executableURL = adb
+            child.arguments = ["-s", device, "shell", "-T", command]
+            child.environment = Bridge.processEnvironment
+            child.standardInput = input
+            child.standardOutput = output
+            child.standardError = output
+            do { try child.run() } catch { return false }
+            let deadline = DispatchWorkItem { if child.isRunning { child.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: deadline)
+            defer { deadline.cancel() }
+            let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            child.waitUntilExit()
+            return child.terminationStatus == 0 && result.contains("clipboard image set") && result.contains("MIRRORMAN_PASTE_OK")
+        }.value
+    }
+
+    static func send(_ image: AndroidFileDrop, prepared: Prepared, via adb: URL, device: String) async -> Bool {
+        guard image.mimeType.hasPrefix("image/"), !Task.isCancelled else { return false }
+        // Recheck the foreground just before pasting, so switching apps cannot paste into another app.
+        let command = """
+        CLASSPATH=\(prepared.remote) app_process /system/bin ClipboardImage \(image.uri) \(image.mimeType) \(prepared.user) && \
+        (dumpsys activity activities | grep -m 1 'topResumedActivity=' || dumpsys activity activities | grep -m 1 'mResumedActivity:') | grep 'com.kakao.talk/' | grep -qv 'MediaEditorActivity' && \
+        input keyevent KEYCODE_PASTE && echo MIRRORMAN_PASTE_OK
+        """
+        let output = await Bridge.run(adb, ["-s", device, "shell", command], timeout: 8, requireSuccess: true)
+        return output.contains("clipboard image set") && output.contains("MIRRORMAN_PASTE_OK")
     }
 }
